@@ -45,6 +45,7 @@ class _OplShellState extends State<OplShell> {
     ('日志', Icons.terminal, LogsPage()),
     ('公告', Icons.notifications_none, NoticesPage()),
     ('设置', Icons.settings_outlined, OplSettings()),
+    ('关于', Icons.info_outline, OplSettings(about: true)),
   ];
   @override
   Widget build(BuildContext context) {
@@ -243,7 +244,16 @@ class _ServiceBar extends StatelessWidget {
                     Text('v$version',
                         style: Theme.of(context).textTheme.bodySmall)
                 ])),
-            if (MediaQuery.sizeOf(context).width >= 430)
+            if (MediaQuery.sizeOf(context).width >= 1000 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 16)
+              for (final item in actions)
+                Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: OutlinedButton.icon(
+                        onPressed: item.$3,
+                        icon: Icon(item.$2, size: 16),
+                        label: Text(item.$1)))
+            else if (MediaQuery.sizeOf(context).width >= 430)
               for (final item in actions)
                 IconButton(
                     tooltip: item.$1,

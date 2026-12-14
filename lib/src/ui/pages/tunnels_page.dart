@@ -888,27 +888,6 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
               children: [
                 _Field(label: '名称', controller: name, hint: '例如：自定义隧道'),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  // Retain compatibility with the OHOS Flutter SDK.
-                  // ignore: deprecated_member_use
-                  value: protocol,
-                  decoration: const InputDecoration(
-                    labelText: '通讯协议 *',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'tcp', child: Text('TCP')),
-                    DropdownMenuItem(value: 'udp', child: Text('UDP')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        protocol = value;
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
                 _Field(
                   label: '房主 UID *',
                   controller: peerNode,
@@ -928,7 +907,32 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
                   label: '本地端口',
                   controller: srcPort,
                   inputType: TextInputType.number,
-                  hint: '1–65535',
+                  hint: '默认与远程端口一致',
+                  validator: (v) => (v ?? '').trim().isEmpty ||
+                          ConnectionCode.port(v!) != null
+                      ? null
+                      : '端口应为 1–65535',
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  // Retain compatibility with the OHOS Flutter SDK.
+                  // ignore: deprecated_member_use
+                  value: protocol,
+                  decoration: const InputDecoration(
+                    labelText: '通讯协议 *',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'tcp', child: Text('TCP')),
+                    DropdownMenuItem(value: 'udp', child: Text('UDP')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() {
+                        protocol = value;
+                      });
+                    }
+                  },
                 ),
                 const SizedBox(height: 10),
                 if (!PlatformSupport.isAndroid)
@@ -968,7 +972,8 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
               underlayProtocol: base?.underlayProtocol ?? '',
               punchPriority: base?.punchPriority ?? 0,
               whitelist: base?.whitelist ?? '',
-              srcPort: _toPort(srcPort.text),
+              srcPort: _toPort(
+                  srcPort.text.trim().isEmpty ? dstPort.text : srcPort.text),
               peerNode: peerNode.text.trim(),
               dstPort: _toPort(dstPort.text),
               dstHost: base?.dstHost ?? 'localhost',
