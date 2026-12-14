@@ -118,7 +118,7 @@ class _PresetPageState extends State<PresetPage> {
     if (!mounted) return;
     final action = controller.coreRunning ? '重启' : '启动';
     messenger.showSnackBar(SnackBar(
-        content: Text('已添加 ${preset.tunnel.length} 个隧道，${action}核心后生效')));
+        content: Text('已添加 ${preset.tunnel.length} 个隧道，$action核心后生效')));
     Navigator.pop(context);
   }
 

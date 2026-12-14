@@ -75,7 +75,9 @@ class CoreRunner {
       if (_disposed ||
           busy ||
           generation != _generation ||
-          running == _androidRunning) return;
+          running == _androidRunning) {
+        return;
+      }
       _androidRunning = running;
       if (running) {
         final dir = await PlatformPaths.configDir();

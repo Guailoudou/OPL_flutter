@@ -88,8 +88,9 @@ class ConnectionCode {
       final error = Uid.peerError(tunnel.peerNode, localUid);
       if (error != null) throw FormatException(error);
       if (port('${tunnel.srcPort}') == null ||
-          port('${tunnel.dstPort}') == null)
+          port('${tunnel.dstPort}') == null) {
         throw const FormatException('端口应为 1–65535');
+      }
       for (var i = 0; i < apps.length; i++) {
         final app = apps[i];
         if (app.enabled == 1 &&

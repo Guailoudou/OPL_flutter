@@ -47,7 +47,9 @@ class OpenP2pStatus {
         final id = _node.firstMatch(line)?[1];
         if (id != null &&
             id != '0000000000000000' &&
-            Uid.peerError(id, '') == null) node = id;
+            Uid.peerError(id, '') == null) {
+          node = id;
+        }
       }
       changed = true;
     }
