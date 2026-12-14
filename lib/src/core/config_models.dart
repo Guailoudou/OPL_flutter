@@ -76,6 +76,8 @@ class NetworkConfig {
   final int serverPort;
   final int publicIPPort;
 
+  static const defaultServerPort = 27183;
+
   static NetworkConfig defaults() {
     return NetworkConfig(
       token: BigInt.parse('11602319472897248650'),
@@ -83,7 +85,7 @@ class NetworkConfig {
       user: 'gldoffice',
       shareBandwidth: 9999,
       serverHost: 'api.openp2p.cn',
-      serverPort: 27183,
+      serverPort: defaultServerPort,
       publicIPPort: 0,
     );
   }

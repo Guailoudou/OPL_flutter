@@ -2,17 +2,132 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/easytier_service.dart';
+import '../../core/node_catalog.dart';
+import '../../core/platform_support.dart';
+import '../../core/remote_json.dart';
 import '../../state/app_controller.dart';
 import '../widgets/network_card.dart';
 
-class NetworkPage extends StatefulWidget {
+class NetworkPage extends StatelessWidget {
   const NetworkPage({super.key});
 
   @override
-  State<NetworkPage> createState() => _NetworkPageState();
+  Widget build(BuildContext context) => PlatformSupport.isAndroid
+      ? const _NodePicker()
+      : const _DesktopNetworkPage();
 }
 
-class _NetworkPageState extends State<NetworkPage> {
+class _NodePicker extends StatefulWidget {
+  const _NodePicker();
+
+  @override
+  State<_NodePicker> createState() => _NodePickerState();
+}
+
+class _NodePickerState extends State<_NodePicker> {
+  Future<List<OpenP2pNode>> _load() =>
+      fetchOplFile('json/nodes-v1.json', OpenP2pNode.parseCatalog);
+
+  late Future<List<OpenP2pNode>> _nodes = _load();
+  bool _saving = false;
+
+  Future<void> _select(OpenP2pNode node) async {
+    final controller = context.read<AppController>();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('切换到${node.name}？'),
+        content: Text('将使用 ${node.host} 并替换当前 Token。请和房主选择相同节点。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('切换')),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    setState(() => _saving = true);
+    try {
+      await controller.selectNode(node);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('节点已保存，下次启动核心时生效')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('节点保存失败，请确认核心已停止后重试')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<AppController>();
+    final network = controller.config?.network;
+    return Scaffold(
+      appBar: AppBar(title: const Text('OpenP2P 节点')),
+      body: SafeArea(
+        child: FutureBuilder<List<OpenP2pNode>>(
+          future: _nodes,
+          builder: (context, snapshot) {
+            final loading = snapshot.connectionState != ConnectionState.done;
+            final nodes = snapshot.data ?? const <OpenP2pNode>[];
+            return ListView(children: [
+              ListTile(
+                title: const Text('当前配置'),
+                subtitle: Text(network == null
+                    ? '未加载'
+                    : '${network.serverHost}:${network.serverPort}'),
+                trailing: IconButton(
+                  tooltip: '刷新节点',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: loading || _saving
+                      ? null
+                      : () => setState(() => _nodes = _load()),
+                ),
+              ),
+              if (loading || _saving) const LinearProgressIndicator(),
+              if (controller.coreRunning)
+                const ListTile(title: Text('请先停止核心再切换节点')),
+              if (!loading && nodes.isEmpty)
+                ListTile(
+                    title: Text(snapshot.hasError
+                        ? '节点加载失败，请刷新重试'
+                        : '暂无适用于 Android 的节点')),
+              for (final node in nodes)
+                if (network != null)
+                  ListTile(
+                    title:
+                        Text(node.isDefault ? '${node.name}（默认）' : node.name),
+                    subtitle: Text(node.host),
+                    selected: node.matches(network),
+                    trailing: node.matches(network)
+                        ? const Icon(Icons.check, semanticLabel: '当前节点')
+                        : null,
+                    enabled: !loading && !_saving && !controller.coreRunning,
+                    onTap: node.matches(network) ? null : () => _select(node),
+                  ),
+            ]);
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopNetworkPage extends StatefulWidget {
+  const _DesktopNetworkPage();
+
+  @override
+  State<_DesktopNetworkPage> createState() => _NetworkPageState();
+}
+
+class _NetworkPageState extends State<_DesktopNetworkPage> {
   late EasyTierService _easyTierService;
 
   @override

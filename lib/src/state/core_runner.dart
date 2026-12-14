@@ -10,6 +10,7 @@ import '../core/config_models.dart';
 import '../core/platform_paths.dart';
 import '../core/platform_support.dart';
 import 'log_store.dart';
+import 'openp2p_status.dart';
 
 class CoreRunner {
   CoreRunner({
@@ -21,6 +22,17 @@ class CoreRunner {
   final LogStore logs;
   final void Function(String version) onCoreVersionChanged;
   final void Function()? onStateChanged;
+  OpenP2pStatus status = OpenP2pStatus();
+  bool _stopping = false;
+  bool get busy => _androidStarting || _desktopStarting || _stopping;
+  int _generation = 0;
+
+  void _output(String line) {
+    if (_disposed) return;
+    logs.add(line);
+    if (status.update(line)) onStateChanged?.call();
+  }
+
   Process? _process;
   StreamSubscription<String>? _outSub;
   StreamSubscription<String>? _errSub;
@@ -44,7 +56,8 @@ class CoreRunner {
   }
 
   Future<void> _refreshMobileStatus() async {
-    if (_disposed || _androidStarting || _checkingStatus) return;
+    if (_disposed || busy || _checkingStatus) return;
+    final generation = _generation;
     _checkingStatus = true;
     try {
       bool running;
@@ -59,14 +72,20 @@ class CoreRunner {
       } else {
         running = await AndroidCoreService.isCoreRunning();
       }
-      if (_disposed || _androidStarting || running == _androidRunning) return;
+      if (_disposed ||
+          busy ||
+          generation != _generation ||
+          running == _androidRunning) return;
       _androidRunning = running;
       if (running) {
-        await _startAndroidLogReader((await PlatformPaths.configDir()).path);
+        final dir = await PlatformPaths.configDir();
+        if (_disposed || generation != _generation) return;
+        await _startAndroidLogReader(dir.path, restore: true);
       } else {
         await _stopAndroidLogReader();
+        status = OpenP2pStatus();
       }
-      onStateChanged?.call();
+      if (!_disposed) onStateChanged?.call();
     } catch (error) {
       logs.add('[core] Failed to refresh native status: $error');
     } finally {
@@ -81,7 +100,9 @@ class CoreRunner {
       _process != null;
 
   Future<void> start(ConfigRoot config) async {
-    if (isRunning) return;
+    if (_disposed || busy || isRunning) return;
+    _generation++;
+    status = OpenP2pStatus();
     if (PlatformSupport.isAndroidLike) {
       await _startMobileCore(config);
       return;
@@ -116,11 +137,15 @@ class CoreRunner {
     _outSub = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen(logs.add);
+        .listen((line) {
+      if (identical(_process, process)) _output(line);
+    });
     _errSub = process.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) => logs.add('[stderr] $line'));
+        .listen((line) {
+      if (identical(_process, process)) _output('[stderr] $line');
+    });
     unawaited(process.exitCode.then((code) {
       logs.add('[core] exited with code: $code');
       if (identical(_process, process)) _cleanup();
@@ -131,18 +156,18 @@ class CoreRunner {
     if (!PlatformSupport.isAndroidLike) return;
     if (_androidStarting || _androidRunning) return;
 
-    final dir = await PlatformPaths.configDir();
-    final dirPath = dir.path;
-    // The OHOS VPN extension and the Flutter UI share this app sandbox. The
-    // native core writes its log to the same directory that the reader polls.
-    await Directory(p.join(dirPath, 'log')).create(recursive: true);
     _androidStarting = true;
-
+    onStateChanged?.call();
     final platformName = PlatformSupport.isOhos ? 'ohos' : 'android';
-    logs.add('[core] starting $platformName core at: $dirPath');
-    await _startAndroidLogReader(dirPath);
-
     try {
+      final dir = await PlatformPaths.configDir();
+      final dirPath = dir.path;
+      // The OHOS VPN extension and the Flutter UI share this app sandbox. The
+      // native core writes its log to the same directory that the reader polls.
+      await Directory(p.join(dirPath, 'log')).create(recursive: true);
+      logs.add('[core] starting $platformName core at: $dirPath');
+      await _startAndroidLogReader(dirPath);
+
       final success = PlatformSupport.isOhos
           ? await OhosCoreService.startCore(
               baseDir: dirPath,
@@ -162,7 +187,6 @@ class CoreRunner {
       } else {
         _androidRunning = false;
         logs.add('[core] failed to start $platformName core');
-        await _stopAndroidLogReader();
         throw StateError('系统未能启动 OpenP2P 核心');
       }
     } catch (e) {
@@ -171,6 +195,8 @@ class CoreRunner {
       rethrow;
     } finally {
       _androidStarting = false;
+      if (!_androidRunning) status = OpenP2pStatus();
+      if (!_disposed) onStateChanged?.call();
     }
   }
 
@@ -179,13 +205,22 @@ class CoreRunner {
       throw StateError('Core is still starting');
     }
     if (PlatformSupport.isAndroidLike) {
-      final success = PlatformSupport.isOhos
-          ? await OhosCoreService.stopCore()
-          : await AndroidCoreService.stopCore();
-      if (!success) throw StateError('Failed to stop native core');
-      _androidRunning = false;
-      await _stopAndroidLogReader();
+      if (_stopping) return;
+      _generation++;
+      _stopping = true;
       onStateChanged?.call();
+      try {
+        final success = PlatformSupport.isOhos
+            ? await OhosCoreService.stopCore()
+            : await AndroidCoreService.stopCore();
+        if (!success) throw StateError('Failed to stop native core');
+        _androidRunning = false;
+        await _stopAndroidLogReader();
+        status = OpenP2pStatus();
+      } finally {
+        _stopping = false;
+        if (!_disposed) onStateChanged?.call();
+      }
       return;
     }
     final process = _process;
@@ -209,6 +244,7 @@ class CoreRunner {
   }
 
   void _cleanup() {
+    status = OpenP2pStatus();
     _process = null;
     unawaited(_outSub?.cancel());
     unawaited(_errSub?.cancel());
@@ -217,14 +253,37 @@ class CoreRunner {
     if (!_disposed) onStateChanged?.call();
   }
 
-  Future<void> _startAndroidLogReader(String baseDir) async {
+  Future<void> _startAndroidLogReader(String baseDir,
+      {bool restore = false}) async {
+    final generation = _generation;
     await _stopAndroidLogReader();
-    _androidLogFile = File(
-      '$baseDir${Platform.pathSeparator}log${Platform.pathSeparator}openp2p.log',
-    );
-    if (await _androidLogFile!.exists()) {
-      _androidLogOffset = await _androidLogFile!.length();
+    final file = File(p.join(baseDir, 'log', 'openp2p.log'));
+    var offset = 0;
+    try {
+      if (await file.exists()) offset = await file.length();
+      if (restore && offset > 0) {
+        // Restore a live service without publishing its old log lines again.
+        final start = offset > 262144 ? offset - 262144 : 0;
+        final lines = await file
+            .openRead(start, offset)
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .transform(const LineSplitter())
+            .toList();
+        if (_disposed || generation != _generation) return;
+        final marker = lines.lastIndexWhere(
+            (line) => line.toLowerCase().contains('autorunapp start'));
+        if (marker >= 0) {
+          for (final line in lines.skip(marker)) {
+            status.update(line);
+          }
+        }
+      }
+    } on FileSystemException {
+      // Rotation can race with attachment; the next tick retries.
     }
+    if (_disposed || generation != _generation) return;
+    _androidLogFile = file;
+    _androidLogOffset = offset;
     _androidLogTimer = Timer.periodic(
       const Duration(milliseconds: 500),
       (_) => unawaited(_readAndroidLog()),
@@ -238,6 +297,7 @@ class CoreRunner {
       final file = _androidLogFile!;
       if (!await file.exists()) return;
       final length = await file.length();
+      if (!identical(file, _androidLogFile) || _disposed) return;
       if (length < _androidLogOffset) {
         _androidLogOffset = 0;
         _partialLine.clear();
@@ -252,8 +312,8 @@ class CoreRunner {
       } finally {
         await reader.close();
       }
-      _androidLogOffset += newBytes.length;
       if (!identical(file, _androidLogFile) || _disposed) return;
+      _androidLogOffset += newBytes.length;
       _partialLine.addAll(newBytes);
       var start = 0;
       for (var i = 0; i < _partialLine.length; i++) {
@@ -261,7 +321,7 @@ class CoreRunner {
         final line = utf8
             .decode(_partialLine.sublist(start, i), allowMalformed: true)
             .trimRight();
-        if (line.isNotEmpty) logs.add('[core/native] $line');
+        if (line.isNotEmpty) _output('[core/native] $line');
         start = i + 1;
       }
       _partialLine.removeRange(0, start);

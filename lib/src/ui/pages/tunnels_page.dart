@@ -7,7 +7,7 @@ import '../../core/connection_code.dart';
 import '../../core/platform_paths.dart';
 import '../../core/platform_support.dart';
 import '../../state/app_controller.dart';
-import '../../state/log_store.dart';
+import '../../core/uid.dart';
 import '../widgets/status_dot.dart';
 import 'preset_page.dart';
 
@@ -18,10 +18,23 @@ class TunnelsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final cfg = controller.config;
-    final logs = context.watch<LogStore>();
+    final runtime = controller.coreRunner.status;
 
     if (cfg == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final enabled = cfg.apps.where((t) => t.enabled == 1).toList();
+    Future<void> run(Future<void> Function() operation) async {
+      if (!context.mounted) return;
+      try {
+        if (controller.coreRunning || controller.config != cfg)
+          throw StateError('运行状态或配置已变化，请重试');
+        await operation();
+      } catch (error) {
+        if (context.mounted)
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('操作失败：$error')));
+      }
     }
 
     return Scaffold(
@@ -30,24 +43,73 @@ class TunnelsPage extends StatelessWidget {
         actions: [
           IconButton(
             tooltip: '预设隧道',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const PresetPage()),
-              );
-            },
+            onPressed: controller.coreRunning
+                ? null
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (context) => const PresetPage()),
+                    );
+                  },
             icon: const Icon(Icons.list_alt),
           ),
           IconButton(
             tooltip: '刷新配置',
-            onPressed: controller.reloadConfig,
+            onPressed: controller.coreRunning
+                ? null
+                : () => run(controller.reloadConfig),
             icon: const Icon(Icons.refresh),
           ),
+          PopupMenuButton<String>(
+              tooltip: '批量操作',
+              onSelected: (action) async {
+                if (action == 'export') {
+                  await Clipboard.setData(ClipboardData(
+                      text: ConnectionCode.generateMulti(enabled)));
+                  if (context.mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text('已复制 ${enabled.length} 条启用隧道的连接码')));
+                } else if (action == 'off') {
+                  await run(() => controller.saveConfig(cfg.copyWith(apps: [
+                        for (final t in cfg.apps) t.copyWith(enabled: 0)
+                      ])));
+                } else {
+                  final reset = await showDialog<bool>(
+                      context: context,
+                      builder: (d) => AlertDialog(
+                              title: const Text('重置 UID？'),
+                              content: const Text('重置后，对方需要使用新 UID 连接你。'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(d),
+                                    child: const Text('取消')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(d, true),
+                                    child: const Text('重置'))
+                              ]));
+                  if (reset == true) await run(controller.resetUid);
+                }
+              },
+              itemBuilder: (_) => [
+                    PopupMenuItem(
+                        enabled: enabled.isNotEmpty,
+                        value: 'export',
+                        child: const Text('导出已启用隧道的连接码')),
+                    PopupMenuItem(
+                        enabled: enabled.isNotEmpty && !controller.coreRunning,
+                        value: 'off',
+                        child: const Text('全部停用')),
+                    PopupMenuItem(
+                        enabled: !controller.coreRunning,
+                        value: 'reset',
+                        child: const Text('重置 UID')),
+                  ]),
         ],
       ),
       body: Column(
         children: [
-          _UidBanner(uid: cfg.network.node),
+          _UidBanner(uid: runtime.node ?? cfg.network.node),
           Expanded(
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
@@ -59,20 +121,24 @@ class TunnelsPage extends StatelessWidget {
                 }
                 final i = idx - 1;
                 final tunnel = cfg.apps[i];
-                final status = _resolveStatus(
-                  tunnel,
-                  logs.lines,
-                  controller.coreRunning,
-                );
+                final active = controller.coreRunning && tunnel.enabled == 1;
+                final status = !active
+                    ? _TunnelStatus.disabled
+                    : runtime.connected(tunnel)
+                        ? _TunnelStatus.connected
+                        : _TunnelStatus.starting;
                 return _TunnelTile(
                   tunnel: tunnel,
                   status: status,
+                  problem: active ? runtime.problem(tunnel) : null,
+                  canMoveUp: i > 0,
+                  canMoveDown: i + 1 < cfg.apps.length,
                   onToggle: (v) async {
                     if (controller.coreRunning) {
                       await _showConfigLockedDialog(context);
                       return;
                     }
-                    await controller.toggleTunnelEnabled(i, v);
+                    await run(() => controller.toggleTunnelEnabled(i, v));
                   },
                   onAction: (action, tapPosition) async {
                     switch (action) {
@@ -83,10 +149,12 @@ class TunnelsPage extends StatelessWidget {
                         }
                         final updated = await showDialog<AppTunnel>(
                           context: context,
-                          builder: (_) => TunnelEditorDialog(initial: tunnel),
+                          builder: (_) => TunnelEditorDialog(
+                              initial: tunnel, localUid: cfg.network.node),
                         );
                         if (updated != null) {
-                          await controller.upsertTunnel(updated, index: i);
+                          await run(
+                              () => controller.upsertTunnel(updated, index: i));
                         }
                         return;
                       case _TunnelAction.copyIp:
@@ -108,6 +176,16 @@ class TunnelsPage extends StatelessWidget {
                             SnackBar(content: Text('已复制连接码：$code')),
                           );
                         }
+                        return;
+                      case _TunnelAction.up:
+                      case _TunnelAction.down:
+                        await run(() async {
+                          final apps = [...cfg.apps]..removeAt(i);
+                          apps.insert(
+                              action == _TunnelAction.up ? i - 1 : i + 1,
+                              tunnel);
+                          await controller.saveConfig(cfg.copyWith(apps: apps));
+                        });
                         return;
                       case _TunnelAction.delete:
                         if (controller.coreRunning) {
@@ -132,7 +210,7 @@ class TunnelsPage extends StatelessWidget {
                           ),
                         );
                         if (ok == true) {
-                          await controller.deleteTunnel(i);
+                          await run(() => controller.deleteTunnel(i));
                         }
                         return;
                     }
@@ -151,10 +229,10 @@ class TunnelsPage extends StatelessWidget {
           }
           final created = await showDialog<AppTunnel>(
             context: context,
-            builder: (_) => const TunnelEditorDialog(),
+            builder: (_) => TunnelEditorDialog(localUid: cfg.network.node),
           );
           if (created != null) {
-            await controller.upsertTunnel(created);
+            await run(() => controller.upsertTunnel(created));
           }
         },
         onQuickAdd: () async {
@@ -162,15 +240,13 @@ class TunnelsPage extends StatelessWidget {
             await _showConfigLockedDialog(context);
             return;
           }
-          await _showQuickAddDialog(context, controller);
+          await run(() => _showQuickAddDialog(context, controller));
         },
         onStart: () async {
           try {
             final wasRunning = controller.coreRunning;
             if (wasRunning) {
               await controller.stopCore();
-              // Wait a bit to ensure process is killed
-              await Future.delayed(const Duration(milliseconds: 500));
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('已停止核心')),
@@ -223,7 +299,8 @@ class _UidBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final isRunning = controller.coreRunning;
-    final isLoggedIn = controller.coreLoggedIn;
+    final runtime = controller.coreRunner.status;
+    final isLoggedIn = runtime.online;
 
     Color statusColor;
     if (!isRunning) {
@@ -265,6 +342,17 @@ class _UidBanner extends StatelessWidget {
                       const SizedBox(width: 6)
                     ],
                   ),
+                  Text(!isRunning
+                      ? '未启动'
+                      : isLoggedIn
+                          ? '服务已连接'
+                          : '连接中'),
+                  if (isRunning && runtime.error != null)
+                    Text(runtime.error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  if (isRunning && runtime.natType == '2')
+                    const Text('对称型 NAT，连接可能较慢'),
                 ],
               ),
             ),
@@ -326,45 +414,6 @@ class _PathBanner extends StatelessWidget {
 
 enum _TunnelStatus { disabled, starting, connected }
 
-_TunnelStatus _resolveStatus(
-  AppTunnel t,
-  List<String> lines,
-  bool coreRunning,
-) {
-  // 核心未运行：一律灰色
-  if (!coreRunning) return _TunnelStatus.disabled;
-  if (t.enabled != 1) return _TunnelStatus.disabled;
-
-  // 若日志里出现 LISTEN ON PORT <proto>:<srcPort> START，则视为隧道连接成功（绿色）
-  final listenTag = 'listen on port';
-  final proto = t.protocol.toLowerCase();
-  final portStr = t.srcPort.toString();
-  for (final line in lines.reversed.take(500)) {
-    final l = line.toLowerCase();
-
-    // Ignore stale LISTEN/START records from a previous core session.
-    if (l.contains('[core] stopped') ||
-        l.contains('[core] exited') ||
-        l.contains('[core] failed')) {
-      return _TunnelStatus.disabled;
-    }
-    if (l.contains('[core] starting new session') ||
-        l.contains('[core] starting android core') ||
-        l.contains('[core] starting core:')) {
-      return _TunnelStatus.starting;
-    }
-
-    if (!l.contains(listenTag)) continue;
-    if (!l.contains(proto)) continue;
-    if (!l.contains(':$portStr')) continue;
-    if (!l.contains('start')) continue;
-    return _TunnelStatus.connected;
-  }
-
-  // 已启用但尚未监听：橙色（启动中）
-  return _TunnelStatus.starting;
-}
-
 Color _statusColor(BuildContext context, _TunnelStatus s) {
   switch (s) {
     case _TunnelStatus.disabled:
@@ -376,16 +425,21 @@ Color _statusColor(BuildContext context, _TunnelStatus s) {
   }
 }
 
-enum _TunnelAction { edit, copyIp, exportCode, delete }
+enum _TunnelAction { edit, copyIp, exportCode, delete, up, down }
 
 class _TunnelTile extends StatelessWidget {
   const _TunnelTile({
     required this.tunnel,
     required this.status,
+    required this.problem,
+    required this.canMoveUp,
+    required this.canMoveDown,
     required this.onToggle,
     required this.onAction,
   });
 
+  final String? problem;
+  final bool canMoveUp, canMoveDown;
   final AppTunnel tunnel;
   final _TunnelStatus status;
   final ValueChanged<bool> onToggle;
@@ -394,6 +448,7 @@ class _TunnelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final running = context.watch<AppController>().coreRunning;
     Offset lastTapPos = Offset.zero;
 
     Future<void> showActions(Offset globalPos) async {
@@ -406,11 +461,27 @@ class _TunnelTile extends StatelessWidget {
       final selected = await showMenu<_TunnelAction>(
         context: context,
         position: position,
-        items: const [
-          PopupMenuItem(value: _TunnelAction.edit, child: Text('编辑')),
-          PopupMenuItem(value: _TunnelAction.copyIp, child: Text('复制 IP')),
-          PopupMenuItem(value: _TunnelAction.exportCode, child: Text('导出连接码')),
-          PopupMenuItem(value: _TunnelAction.delete, child: Text('删除')),
+        items: [
+          PopupMenuItem(
+              enabled: !running,
+              value: _TunnelAction.edit,
+              child: const Text('编辑')),
+          const PopupMenuItem(
+              value: _TunnelAction.copyIp, child: Text('复制 IP')),
+          const PopupMenuItem(
+              value: _TunnelAction.exportCode, child: Text('导出连接码')),
+          PopupMenuItem(
+              enabled: !running && canMoveUp,
+              value: _TunnelAction.up,
+              child: const Text('上移')),
+          PopupMenuItem(
+              enabled: !running && canMoveDown,
+              value: _TunnelAction.down,
+              child: const Text('下移')),
+          PopupMenuItem(
+              enabled: !running,
+              value: _TunnelAction.delete,
+              child: const Text('删除')),
         ],
       );
       if (selected != null) {
@@ -450,6 +521,15 @@ class _TunnelTile extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    Text(status == _TunnelStatus.disabled
+                        ? '未启动'
+                        : status == _TunnelStatus.connected
+                            ? '已连接'
+                            : '连接中'),
+                    if (problem != null)
+                      Text(problem!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
                   ],
                 ),
               ),
@@ -458,12 +538,16 @@ class _TunnelTile extends StatelessWidget {
                 children: [
                   Switch(
                     value: tunnel.enabled == 1,
-                    onChanged: (v) => onToggle(v),
+                    onChanged: running ? null : onToggle,
                   ),
                   if (PlatformPaths.isDesktop || PlatformSupport.isMobile)
                     IconButton(
-                      tooltip: PlatformPaths.isDesktop ? '右键操作' : '长按操作',
-                      onPressed: () => showActions(lastTapPos),
+                      tooltip: '隧道操作',
+                      onPressed: () {
+                        final box = context.findRenderObject() as RenderBox;
+                        showActions(
+                            box.localToGlobal(box.size.center(Offset.zero)));
+                      },
                       icon: const Icon(Icons.more_vert),
                     ),
                 ],
@@ -510,7 +594,10 @@ class _FabRow extends StatelessWidget {
         const SizedBox(width: 12),
         FloatingActionButton(
           heroTag: 'start',
-          onPressed: PlatformSupport.canRunCore ? onStart : null,
+          onPressed: PlatformSupport.canRunCore &&
+                  !context.watch<AppController>().coreRunner.busy
+              ? onStart
+              : null,
           tooltip: !PlatformSupport.canRunCore
               ? '当前平台支持配置编辑，核心请在桌面、Android 或鸿蒙运行'
               : isRunning
@@ -524,7 +611,8 @@ class _FabRow extends StatelessWidget {
 }
 
 class TunnelEditorDialog extends StatefulWidget {
-  const TunnelEditorDialog({super.key, this.initial});
+  const TunnelEditorDialog({super.key, this.initial, required this.localUid});
+  final String localUid;
 
   final AppTunnel? initial;
 
@@ -546,16 +634,16 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
     super.initState();
     final t = widget.initial;
     name = TextEditingController(text: t?.appName ?? '');
-    protocol = t?.protocol ?? 'tcp';
-    srcPort = TextEditingController(text: (t?.srcPort ?? 0).toString());
-    peerNode = TextEditingController(text: t?.peerNode ?? '');
-    dstPort = TextEditingController(text: (t?.dstPort ?? 0).toString());
-    enabled = (t?.enabled ?? 0) == 1;
-
+    protocol = t?.protocol.toLowerCase() ?? 'tcp';
+    srcPort = TextEditingController(text: t?.srcPort.toString());
+    peerNode = TextEditingController(text: t?.peerNode);
+    dstPort = TextEditingController(text: t?.dstPort.toString());
+    enabled = (t?.enabled ?? 1) == 1;
+    var last = dstPort.text;
     dstPort.addListener(() {
-      if (srcPort.text != dstPort.text) {
+      if (srcPort.text == last || srcPort.text.isEmpty)
         srcPort.text = dstPort.text;
-      }
+      last = dstPort.text;
     });
   }
 
@@ -569,36 +657,6 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
   }
 
   int _toPort(String v) => int.tryParse(v.trim()) ?? 0;
-
-  bool _validateAndSave() {
-    final form = _formKey.currentState;
-    if (!form!.validate()) return false;
-
-    form.save();
-
-    if (peerNode.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('远程 UID 不能为空')),
-      );
-      return false;
-    }
-
-    if (dstPort.text.trim().isEmpty || _toPort(dstPort.text) == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('远程端口不能为空且必须大于 0')),
-      );
-      return false;
-    }
-
-    if (srcPort.text.trim().isEmpty || _toPort(srcPort.text) == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('本地端口不能为空且必须大于 0')),
-      );
-      return false;
-    }
-
-    return true;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -640,21 +698,23 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
                 _Field(
                   label: '远程 UID（PeerNode）*',
                   controller: peerNode,
-                  hint: '16 位 0-f（必填）',
+                  hint: '对方的 UID',
+                  validator: (value) =>
+                      Uid.peerError(value?.trim() ?? '', widget.localUid),
                 ),
                 const SizedBox(height: 10),
                 _Field(
                   label: '远程端口（DstPort）*',
                   controller: dstPort,
                   inputType: TextInputType.number,
-                  hint: '必填，必须大于 0',
+                  hint: '1–65535',
                 ),
                 const SizedBox(height: 10),
                 _Field(
                   label: '本地端口（SrcPort）*',
                   controller: srcPort,
                   inputType: TextInputType.number,
-                  hint: '必填，必须大于 0',
+                  hint: '1–65535',
                 ),
                 const SizedBox(height: 10),
                 SwitchListTile(
@@ -675,11 +735,11 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
         ),
         FilledButton(
           onPressed: () {
-            if (!_validateAndSave()) return;
+            if (!_formKey.currentState!.validate()) return;
 
             final base = widget.initial;
             final t = AppTunnel(
-              appName: name.text.trim(),
+              appName: name.text.trim().isEmpty ? '自定义' : name.text.trim(),
               protocol: protocol,
               underlayProtocol: base?.underlayProtocol ?? '',
               punchPriority: base?.punchPriority ?? 0,
@@ -707,17 +767,25 @@ class _Field extends StatelessWidget {
     required this.label,
     required this.controller,
     this.hint,
+    this.validator,
     this.inputType,
   });
 
   final String label;
   final TextEditingController controller;
   final String? hint;
+  final FormFieldValidator<String>? validator;
   final TextInputType? inputType;
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    return TextFormField(
+      validator: validator ??
+          (inputType == TextInputType.number
+              ? (value) => ConnectionCode.port(value ?? '') == null
+                  ? '端口应为 1–65535'
+                  : null
+              : null),
       controller: controller,
       keyboardType: inputType,
       decoration: InputDecoration(
@@ -731,74 +799,58 @@ class _Field extends StatelessWidget {
 
 Future<void> _showQuickAddDialog(
     BuildContext context, AppController controller) async {
-  final codeController = TextEditingController();
-
-  await showDialog<void>(
+  final current = controller.config;
+  if (current == null) return;
+  final form = GlobalKey<FormState>();
+  ConnectionCodeResult? result;
+  final apps = await showDialog<List<AppTunnel>>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('快速添加隧道'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '请输入连接码，支持以下格式：\n'
-            '• 标准格式：协议:UID:远程端口:本地端口\n'
-            '• 简化格式：UID:远程端口\n'
-            '• 多个连接用分号分隔',
-            style: TextStyle(fontSize: 12),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: codeController,
-            decoration: const InputDecoration(
-              labelText: '连接码',
-              hintText: '1:0123456789abcdef:25565:25565',
-              border: OutlineInputBorder(),
-            ),
-            maxLines: 3,
-          ),
-        ],
-      ),
+    builder: (dialog) => AlertDialog(
+      scrollable: true,
+      title: const Text('同步连接码'),
+      content: Form(
+          key: form,
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('同步将只启用码中的隧道，其他隧道保留但停用。相同 UID 和协议的隧道按顺序更新。'),
+                const SizedBox(height: 12),
+                const Text(
+                    'TCP：UID:远程端口\n完整：协议:UID:远程端口[:本地端口]\n1 为 TCP，2 为 UDP。多条用分号分隔。省略本地端口时沿用原值，新建时与远程端口相同。'),
+                const SizedBox(height: 16),
+                TextFormField(
+                    autofocus: true,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                        labelText: '连接码',
+                        hintText: '1:0123456789abcdef:25565:25565',
+                        errorMaxLines: 3,
+                        border: OutlineInputBorder()),
+                    validator: (value) {
+                      result =
+                          ConnectionCode.parse(value ?? '', current: current);
+                      return result!.error;
+                    }),
+              ])),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
+            onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
         FilledButton(
-          onPressed: () async {
-            final code = codeController.text.trim();
-            if (code.isEmpty) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('请输入连接码')),
-              );
-              return;
-            }
-
-            final result = ConnectionCode.parse(code);
-            if (!result.isSuccess) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('解析失败：${result.error}')),
-              );
-              return;
-            }
-
-            for (final tunnel in result.tunnels) {
-              await controller.upsertTunnel(tunnel);
-            }
-
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('已添加 ${result.tunnels.length} 个隧道')),
-              );
-              Navigator.pop(context);
-            }
-          },
-          child: const Text('添加'),
-        ),
+            onPressed: () {
+              if (form.currentState!.validate())
+                Navigator.pop(dialog, result!.tunnels);
+            },
+            child: const Text('同步'))
       ],
     ),
   );
-
-  codeController.dispose();
+  if (apps == null || !context.mounted) return;
+  if (controller.coreRunning || controller.config != current)
+    throw StateError('运行状态或配置已变化，请重新同步');
+  await controller.saveConfig(current.copyWith(apps: apps));
+  if (context.mounted)
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:
+            Text('已同步，启用 ${apps.where((t) => t.enabled == 1).length} 条隧道')));
 }

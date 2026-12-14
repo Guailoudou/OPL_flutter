@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/config_models.dart';
+import '../../core/uid.dart';
 import '../../core/preset_models.dart';
 import '../../core/preset_service.dart';
 import '../../state/app_controller.dart';
@@ -50,30 +50,39 @@ class _PresetPageState extends State<PresetPage> {
     final cfg = controller.config;
     if (cfg == null) return;
 
-    // 获取UID输入
-    final uidController = TextEditingController(text: cfg.network.node);
+    final conflicts = cfg.apps.where(preset.conflictsWith).map((app) =>
+        '${app.appName} (${app.protocol.toUpperCase()}:${app.srcPort})');
+    final form = GlobalKey<FormState>();
+    var peer = '';
     final uid = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('添加预设：${preset.name}'),
         content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (preset.note.isNotEmpty) ...[
-                Text(preset.note, style: Theme.of(ctx).textTheme.bodySmall),
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (preset.note.isNotEmpty) ...[
+                  Text(preset.note, style: Theme.of(ctx).textTheme.bodySmall),
+                  const SizedBox(height: 12),
+                ],
+                if (conflicts.isNotEmpty)
+                  Text('将停用占用相同端口的隧道：${conflicts.join('、')}'),
                 const SizedBox(height: 12),
-              ],
-              TextField(
-                controller: uidController,
-                decoration: const InputDecoration(
-                  labelText: 'UID',
-                  hintText: '输入您的UID',
-                  border: OutlineInputBorder(),
+                TextFormField(
+                  onChanged: (value) => peer = value.trim(),
+                  validator: (value) =>
+                      Uid.peerError(value?.trim() ?? '', cfg.network.node),
+                  decoration: const InputDecoration(
+                    labelText: '房主 UID',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         actions: [
@@ -82,48 +91,35 @@ class _PresetPageState extends State<PresetPage> {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, uidController.text.trim()),
-            child: const Text('下一步'),
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(ctx, peer);
+            },
+            child: const Text('添加并启用'),
           ),
         ],
       ),
     );
 
-    if (uid == null || uid.isEmpty) return;
-
-    // 为每个隧道配置创建隧道
-    final tunnels = <AppTunnel>[];
-    for (final tunnelConfig in preset.tunnel) {
-      tunnels.add(AppTunnel(
-        appName:
-            '${preset.name}-${tunnelConfig.type.toUpperCase()}${tunnelConfig.cport}',
-        protocol: tunnelConfig.type,
-        underlayProtocol: '',
-        punchPriority: 0,
-        whitelist: '',
-        srcPort: tunnelConfig.sport,
-        peerNode: '',
-        dstPort: tunnelConfig.cport,
-        dstHost: 'localhost',
-        peerUser: uid,
-        relayNode: '',
-        forceRelay: 0,
-        enabled: 0,
-      ));
+    if (uid == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (controller.config != cfg) {
+      messenger.showSnackBar(const SnackBar(content: Text('配置已变更，请重新添加')));
+      return;
     }
-
-    // 添加隧道
-    for (final tunnel in tunnels) {
-      await controller.upsertTunnel(tunnel);
+    setState(() => _loading = true);
+    try {
+      await controller.saveConfig(preset.applyTo(cfg, uid));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      messenger.showSnackBar(const SnackBar(content: Text('预设保存失败，请重试')));
+      return;
     }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已添加 ${tunnels.length} 个隧道')),
-      );
-      // 返回上一页
-      Navigator.pop(context);
-    }
+    if (!mounted) return;
+    final action = controller.coreRunning ? '重启' : '启动';
+    messenger.showSnackBar(SnackBar(
+        content: Text('已添加 ${preset.tunnel.length} 个隧道，${action}核心后生效')));
+    Navigator.pop(context);
   }
 
   @override
@@ -134,7 +130,7 @@ class _PresetPageState extends State<PresetPage> {
         actions: [
           IconButton(
             tooltip: '刷新',
-            onPressed: _loadPresets,
+            onPressed: _loading ? null : _loadPresets,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -172,8 +168,8 @@ class _PresetPageState extends State<PresetPage> {
       itemBuilder: (context, i) {
         final preset = presets[i];
         final tunnelSummary = preset.tunnel
-            .map((t) => '${t.type.toUpperCase()}:${t.sport}→${t.cport}')
-            .join(', ');
+            .map((t) => '${t.type.toUpperCase()} 本地 ${t.cport} → 房主 ${t.sport}')
+            .join('\n');
         return Card(
           child: ListTile(
             leading: const Icon(Icons.tune),

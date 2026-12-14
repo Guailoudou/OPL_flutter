@@ -10,6 +10,7 @@ import '../../services/isp_warning_service.dart';
 import '../../services/windows_defender_service.dart';
 import '../../services/update_service.dart';
 import '../../widgets/update_tile.dart';
+import 'network_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -41,6 +42,19 @@ class SettingsPage extends StatelessWidget {
       backgroundColor: Theme.of(context).colorScheme.surface,
       body: ListView(
         children: [
+          if (PlatformSupport.isAndroid && controller.config != null) ...[
+            ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: const Text('OpenP2P 节点'),
+              subtitle: Text('${controller.config!.network.serverHost}:'
+                  '${controller.config!.network.serverPort}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const NetworkPage()),
+              ),
+            ),
+            const Divider(height: 1),
+          ],
           ListTile(
             leading: const Icon(Icons.key),
             title: const Text('OpenP2P Token'),

@@ -14,7 +14,14 @@ class UrlConfig {
 
   static String get dataBaseUrl => '$_apiBase/data';
   static String get presetJsonUrl => '$dataBaseUrl/preset.json';
-  static String get noticesJsonUrl => '$dataBaseUrl/notices.json';
+  static String get noticesJsonUrl => '${oplBases.first}json/notice.json';
+
+  static List<String> get oplBases {
+    const origin = '${_baseUrl}file/';
+    const mirror = '${_giteeBaseUrl}file/';
+    const raw = 'https://raw.giteeusercontent.com/guailoudou/urlfile/raw/main/file/';
+    return _useGitee ? const [mirror, raw, origin] : const [origin, mirror, raw];
+  }
   static String get sponsorsJsonUrl => '$dataBaseUrl/sponsors.json';
   static String get releasesJsonUrl => '$dataBaseUrl/releases.json';
 

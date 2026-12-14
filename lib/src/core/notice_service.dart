@@ -1,5 +1,6 @@
+import 'dart:convert';
+
 import 'remote_json.dart';
-import 'url_config.dart';
 
 class Notice {
   Notice({
@@ -40,8 +41,11 @@ class NoticeResponse {
 class NoticeService {
   Future<NoticeResponse?> fetchNotices() async {
     try {
-      final decoded = await fetchJsonDocument(UrlConfig.noticesJsonUrl);
-      return NoticeResponse.fromJson(decoded);
+      return await fetchOplFile('json/notice.json', (body) {
+        final decoded = jsonDecode(body) as Map<String, dynamic>;
+        if (decoded['notices'] is! List) throw const FormatException('Invalid notices');
+        return NoticeResponse.fromJson(decoded);
+      });
     } catch (e) {
       return null;
     }

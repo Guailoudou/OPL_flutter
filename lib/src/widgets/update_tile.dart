@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/platform_support.dart';
 import '../services/update_service.dart';
 import 'update_progress_dialog.dart';
 
@@ -24,7 +25,7 @@ class UpdateTile extends StatelessWidget {
     final latestVersion = updateService.getLatestVersion(component);
     final progress = updateService.getProgress(component);
 
-    return ListTile(
+    final tile = ListTile(
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(
@@ -35,6 +36,37 @@ class UpdateTile extends StatelessWidget {
       trailing: _buildTrailing(
           context, updateService, state, latestVersion, progress),
     );
+    if (!PlatformSupport.isAndroid || component != UpdateComponent.app) {
+      return tile;
+    }
+    return Column(children: [
+      tile,
+      for (final version in {installedVersion, latestVersion}.whereType<String>())
+        ListTile(
+          leading: const Icon(Icons.history),
+          title: Text('$version 更新日志'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            final notes = updateService.releaseNotes(version);
+            showDialog<void>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text('$version 更新日志'),
+                scrollable: true,
+                content: FutureBuilder<String>(
+                  future: notes,
+                  builder: (_, snapshot) {
+                    if (snapshot.hasError) return const Text('无法获取更新日志，请稍后重试。');
+                    if (!snapshot.hasData) return const LinearProgressIndicator();
+                    return SelectableText(snapshot.data!);
+                  },
+                ),
+                actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭'))],
+              ),
+            );
+          },
+        ),
+    ]);
   }
 
   Widget _buildTrailing(

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../core/config_models.dart';
 import '../core/config_store.dart';
+import '../core/node_catalog.dart';
+import '../core/connection_code.dart';
 import '../core/notice_service.dart';
 import '../core/settings_models.dart';
 import '../core/settings_store.dart';
@@ -108,7 +110,7 @@ class AppController extends ChangeNotifier {
         ohosBackgroundKeepAlive = options['continuousTask'] == true;
         ohosPictureInPicture = options['pictureInPicture'] == true;
       }
-      logs.onNewLine = _handleLogLine;
+      if (!PlatformSupport.isAndroid) logs.onNewLine = _handleLogLine;
       await coreRunner.initialize();
       easyTierService.onVersionChanged = _updateEasyTierVersion;
 
@@ -206,18 +208,8 @@ class AppController extends ChangeNotifier {
     try {
       final service = NoticeService();
       final response = await service.fetchNotices();
-      if (response != null && response.notices.isNotEmpty) {
-        // 按时间排序（最新的在前）
-        _cachedNotices = List<Notice>.from(response.notices)
-          ..sort((a, b) {
-            try {
-              final timeA = DateTime.parse(a.time.replaceAll(' ', 'T'));
-              final timeB = DateTime.parse(b.time.replaceAll(' ', 'T'));
-              return timeB.compareTo(timeA);
-            } catch (_) {
-              return b.time.compareTo(a.time);
-            }
-          });
+      if (response != null) {
+        _cachedNotices = response.notices.reversed.toList();
         _noticesLoaded = true;
         L.d('preloaded ${_cachedNotices.length} notices', tag: 'app');
         notifyListeners(); // 通知 UI 更新
@@ -327,6 +319,12 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<void> selectNode(OpenP2pNode node) async {
+    final current = config;
+    if (current == null || coreRunning) throw StateError('请先停止核心');
+    await saveConfig(current.copyWith(network: node.applyTo(current.network)));
+  }
+
   Future<void> updateToken(BigInt value) async {
     final current = config;
     if (current == null) return;
@@ -338,12 +336,8 @@ class AppController extends ChangeNotifier {
   Future<void> upsertTunnel(AppTunnel tunnel, {int? index}) async {
     final current = config;
     if (current == null) return;
-    final apps = [...current.apps];
-    if (index != null && index >= 0 && index < apps.length) {
-      apps[index] = tunnel;
-    } else {
-      apps.add(tunnel);
-    }
+    final apps = ConnectionCode.upsert(current.apps, tunnel,
+        index: index, localUid: current.network.node);
     await saveConfig(current.copyWith(apps: apps));
   }
 
@@ -359,10 +353,8 @@ class AppController extends ChangeNotifier {
     final current = config;
     if (current == null) return;
     if (index < 0 || index >= current.apps.length) return;
-    final apps = [...current.apps];
-    final t = apps[index];
-    apps[index] = t.copyWith(enabled: enabled ? 1 : 0);
-    await saveConfig(current.copyWith(apps: apps));
+    await upsertTunnel(current.apps[index].copyWith(enabled: enabled ? 1 : 0),
+        index: index);
   }
 
   Future<void> startCore() async {
@@ -394,7 +386,9 @@ class AppController extends ChangeNotifier {
 
   // Core login status
   bool _coreLoggedIn = false;
-  bool get coreLoggedIn => _coreLoggedIn;
+  bool get coreLoggedIn => PlatformSupport.isAndroid
+      ? coreRunning && coreRunner.status.online
+      : _coreLoggedIn;
 
   // === Settings (theme & core version) ===
 

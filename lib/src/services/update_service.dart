@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'safe_archive.dart';
@@ -293,7 +294,41 @@ class UpdateService extends ChangeNotifier {
 
   // === Internal ===
 
+  static final _versionPattern = RegExp(r'^\d+\.\d+\.\d+$');
+
+  Future<String> releaseNotes(String version) {
+    if (!_versionPattern.hasMatch(version)) {
+      return Future.error(const FormatException('Invalid version'));
+    }
+    return fetchOplFile('releases/$version.md', (text) => text);
+  }
+
   Future<ReleaseInfo> _fetchReleaseInfo() async {
+    if (PlatformSupport.isAndroid) {
+      return fetchOplFile('json/update.json', (body) {
+        final manifest = jsonDecode(body) as Map<String, dynamic>;
+        final version = manifest['appVersion'] as String;
+        final apk = manifest['android'] as Map<String, dynamic>;
+        final uri = Uri.parse(apk['url'] as String);
+        final hash = apk['sha256'] as String;
+        if (!_versionPattern.hasMatch(version) || uri.scheme != 'https' ||
+            uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+            !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(hash)) {
+          throw const FormatException('Invalid Android update');
+        }
+        return ReleaseInfo(
+          app: AppReleaseInfo(
+            version: version,
+            buildNumber: manifest['version'] as int,
+            changelog: '',
+            urls: {'android': uri.toString()},
+            hashes: {'android': hash},
+          ),
+          core: const {},
+          easytier: const {},
+        );
+      });
+    }
     final decoded = await fetchJsonDocument(UrlConfig.releasesJsonUrl);
     return ReleaseInfo.fromJson(decoded);
   }
