@@ -33,6 +33,7 @@ class Openp2pCoreService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         startForegroundServiceNotification()
+        java.io.File(filesDir, "opl-traffic").delete()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -51,7 +52,10 @@ class Openp2pCoreService : VpnService() {
         val shouldStart = intent?.action == ACTION_START ||
             (intent == null && preferences.getBoolean(KEY_DESIRED_RUNNING, false))
         if (shouldStart) {
+            @Suppress("DEPRECATION")
+            val ready = intent?.getParcelableExtra<android.os.ResultReceiver>("ready")
             if (coreStarted) {
+                ready?.send(android.app.Activity.RESULT_CANCELED, null)
                 Log.w(TAG, "OpenP2P core is already running")
                 return START_STICKY
             }
@@ -73,8 +77,11 @@ class Openp2pCoreService : VpnService() {
                 executor.execute {
                     try {
                         session.start(config)
-                        if (!stopping) runCore(baseDir, token, shareBandwidth, logLevel)
+                        if (stopping) return@execute
+                        ready?.send(android.app.Activity.RESULT_OK, null)
+                        runCore(baseDir, token, shareBandwidth, logLevel)
                     } catch (_: Exception) {
+                        ready?.send(android.app.Activity.RESULT_CANCELED, null)
                         Log.e(TAG, "Virtual network setup failed")
                     } finally { stopSelf() }
                 }
@@ -97,7 +104,7 @@ class Openp2pCoreService : VpnService() {
                 if (!stopping) {
                     Log.e(TAG, "OpenP2P core stopped unexpectedly; keeping UI process alive")
                 }
-                stopSelfResult(startId)
+                if (!stopping) stopSelf()
             }
         }
 

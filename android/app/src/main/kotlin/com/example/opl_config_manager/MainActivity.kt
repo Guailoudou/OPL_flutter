@@ -157,9 +157,33 @@ class MainActivity : FlutterActivity() {
 
     private fun launchCore(intent: Intent, result: MethodChannel.Result) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
-            else startService(intent)
-            result.success(true)
+            val virtual = intent.hasExtra("wireguard")
+            if (virtual) {
+                val handler = android.os.Handler(mainLooper)
+                var completed = false
+                val timeout = Runnable {
+                    if (!completed) {
+                        completed = true
+                        stopService(Intent(this, Openp2pCoreService::class.java))
+                        result.success(false)
+                    }
+                }
+                intent.putExtra("ready", object : android.os.ResultReceiver(handler) {
+                    override fun onReceiveResult(code: Int, data: android.os.Bundle?) {
+                        if (completed) return
+                        completed = true
+                        handler.removeCallbacks(timeout)
+                        result.success(code == RESULT_OK)
+                    }
+                })
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+                else startService(intent)
+                handler.postDelayed(timeout, 15000L)
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+                else startService(intent)
+                result.success(true)
+            }
         } catch (error: Throwable) {
             Log.e("OPL", "Failed to start core service", error)
             result.error("CORE_START_FAILED", error.message, null)

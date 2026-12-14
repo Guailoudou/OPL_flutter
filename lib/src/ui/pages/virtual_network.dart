@@ -174,8 +174,8 @@ class _VirtualNetworkState extends State<VirtualNetwork> {
                   onPressed: () => copyText(context, '10.0.23.$id', 'IP'),
                   icon: const Icon(Icons.copy_outlined),
                   label: Text('10.0.23.$id  ·  复制 IP')),
-              Text(stats != null && stats.length == 2
-                  ? '接收 ${stats[0]} B   发送 ${stats[1]} B'
+              Text(stats != null && stats.length == 3
+                  ? '接收 ${stats[1]} B   发送 ${stats[2]} B'
                   : '正在建立虚拟网卡…'),
               OutlinedButton(
                   onPressed: c.coreRunner.busy ? null : c.stopCore,

@@ -93,6 +93,12 @@ class CoreRunner {
           running == _androidRunning) {
         return;
       }
+      if (running && PlatformSupport.isAndroid) {
+        final sample = await AndroidCoreService.traffic();
+        if (_disposed || generation != _generation) return;
+        final id = int.tryParse(sample?.split(' ').first ?? '');
+        virtualId = id != null && id >= 1 && id <= 20 ? id : null;
+      }
       _androidRunning = running;
       if (!running) {
         virtualId = null;
@@ -101,7 +107,9 @@ class CoreRunner {
       if (running) {
         final dir = await PlatformPaths.configDir();
         if (_disposed || generation != _generation) return;
-        await _startAndroidLogReader(dir.path, restore: true);
+        await _startAndroidLogReader(
+            virtualId == null ? dir.path : p.join(dir.path, 'virtual'),
+            restore: true);
       } else {
         await _stopAndroidLogReader();
         status = OpenP2pStatus();
@@ -126,18 +134,13 @@ class CoreRunner {
     _generation++;
     status = OpenP2pStatus();
     if (PlatformSupport.isAndroidLike) {
-      virtualId = address;
+      virtualId = null;
       final tcp = config.apps
           .where((t) => t.enabled == 1 && t.protocol.toLowerCase() == 'tcp');
       _lanTunnel =
           PlatformSupport.isAndroid && tcp.length == 1 ? tcp.first : null;
       _lastPort = 0;
-      try {
-        await _startMobileCore(config, wireguard);
-      } catch (_) {
-        virtualId = null;
-        rethrow;
-      }
+      await _startMobileCore(config, wireguard, address);
       return;
     }
     if (!PlatformPaths.isDesktop) {
@@ -185,7 +188,8 @@ class CoreRunner {
     }));
   }
 
-  Future<void> _startMobileCore(ConfigRoot config, String? wireguard) async {
+  Future<void> _startMobileCore(
+      ConfigRoot config, String? wireguard, int? address) async {
     if (!PlatformSupport.isAndroidLike) return;
     if (_androidStarting || _androidRunning) return;
 
@@ -222,6 +226,7 @@ class CoreRunner {
               logLevel: config.logLevel,
             );
       if (success) {
+        virtualId = address;
         _androidRunning = true;
         logs.add('[core] $platformName core started via MethodChannel');
       } else {
@@ -254,6 +259,16 @@ class CoreRunner {
             ? await OhosCoreService.stopCore()
             : await AndroidCoreService.stopCore();
         if (!success) throw StateError('Failed to stop native core');
+        if (PlatformSupport.isAndroid) {
+          for (var i = 0;
+              i < 30 && await AndroidCoreService.isCoreRunning();
+              i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          if (await AndroidCoreService.isCoreRunning()) {
+            throw StateError('服务正在退出，请稍后重试');
+          }
+        }
         virtualId = null;
         _lanTunnel = null;
         _androidRunning = false;

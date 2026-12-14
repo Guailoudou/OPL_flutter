@@ -17,20 +17,30 @@ internal class VirtualLan(context: Context, private val lost: () -> Unit) : Tunn
     override fun onStateChange(newState: Tunnel.State) {
         if (newState == Tunnel.State.DOWN) lost()
     }
-    fun start(text: String) {
+    @Volatile private var closing = false
+    @Synchronized fun start(text: String) {
+        check(!closing)
+        val id = text.substringAfter("Address = 10.0.23.").substringBefore('/').toInt()
+        require(id in 1..20)
         val config = Config.parse(text.byteInputStream())
         backend.setState(this, Tunnel.State.UP, config)
+        stats.writeText("$id 0 0")
         worker.scheduleWithFixedDelay({
             runCatching {
                 val data = backend.getStatistics(this)
-                stats.writeText("${data.totalRx()} ${data.totalTx()}")
+                val next = File(stats.parentFile, "opl-traffic.tmp")
+                next.writeText("$id ${data.totalRx()} ${data.totalTx()}")
+                next.renameTo(stats)
             }
         }, 0, 2, TimeUnit.SECONDS)
     }
     fun stop() {
+        closing = true
         worker.execute {
-            runCatching { backend.setState(this, Tunnel.State.DOWN, null) }
-            stats.delete()
+            synchronized(this) {
+                runCatching { backend.setState(this, Tunnel.State.DOWN, null) }
+                stats.delete()
+            }
         }
         worker.shutdown()
     }

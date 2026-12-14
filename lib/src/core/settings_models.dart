@@ -147,13 +147,13 @@ class AppSettings {
       ispWarning: json['ispWarning'] as bool? ?? true,
       clearLogs: json['clearLogs'] as bool? ?? false,
       autoUpdate: json['autoUpdate'] as bool? ?? false,
-      fit: json['fit'] as int? ?? 0,
-      blur: json['blur'] as int? ?? 0,
-      contentOpacity: json['contentOpacity'] as int? ?? 65,
-      tabOpacity: json['tabOpacity'] as int? ?? 45,
-      imageOpacity: json['imageOpacity'] as int? ?? 60,
+      fit: (json['fit'] as int? ?? 0).clamp(0, 2),
+      blur: (json['blur'] as int? ?? 0).clamp(0, 40),
+      contentOpacity: (json['contentOpacity'] as int? ?? 65).clamp(0, 100),
+      tabOpacity: (json['tabOpacity'] as int? ?? 45).clamp(0, 100),
+      imageOpacity: (json['imageOpacity'] as int? ?? 60).clamp(0, 100),
       wallpaper: json['wallpaper'] as String? ?? '',
-      accent: json['accent'] as int? ?? 0xff0078d4,
+      accent: ((json['accent'] as int? ?? 0xff0078d4) & 0xffffff) | 0xff000000,
     );
   }
 
