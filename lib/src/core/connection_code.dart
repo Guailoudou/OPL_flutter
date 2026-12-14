@@ -43,15 +43,17 @@ class ConnectionCode {
           ConnectionCodeResult.fail('第 ${i + 1} 个连接：$message');
       if (fields.length == 2) fields.insert(0, '1');
       if (fields.length != 3 && fields.length != 4) return fail('格式错误');
-      if (fields.first != '1' && fields.first != '2')
+      if (fields.first != '1' && fields.first != '2') {
         return fail('协议必须为 1 或 2');
+      }
       final protocol = fields.first == '1' ? 'tcp' : 'udp';
       final peer = fields[1];
       final error = Uid.peerError(peer, current?.network.node ?? '');
       if (error != null) return fail(error);
       // Standalone validation retains the original strict UID contract.
-      if (current == null && !Uid.isValid16Hex(peer))
+      if (current == null && !Uid.isValid16Hex(peer)) {
         return fail('UID 必须为 16 位十六进制');
+      }
       final dst = port(fields[2]);
       if (dst == null) return fail('远程端口应为 1–65535');
       final matches = available[(peer, protocol)];

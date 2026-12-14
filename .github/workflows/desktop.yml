@@ -25,7 +25,11 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter analyze --no-pub
+      - name: Analyze Flutter sources
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter analyze --no-pub 2>&1 | sed -E 's/^ *(info|warning|error) +• +(.+) +• +([a-zA-Z0-9_./-]+\.dart):([0-9]+):([0-9]+) +• +([a-z_]+) *$/::error file=\3,line=\4,col=\5::\6: \2/'
       - run: flutter test --no-pub
       - run: flutter test --no-pub --platform chrome test/config_browser_test.dart
       - run: flutter build web --release --no-pub

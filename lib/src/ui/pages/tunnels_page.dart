@@ -27,13 +27,15 @@ class TunnelsPage extends StatelessWidget {
     Future<void> run(Future<void> Function() operation) async {
       if (!context.mounted) return;
       try {
-        if (controller.coreRunning || controller.config != cfg)
+        if (controller.coreRunning || controller.config != cfg) {
           throw StateError('运行状态或配置已变化，请重试');
+        }
         await operation();
       } catch (error) {
-        if (context.mounted)
+        if (context.mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text('操作失败：$error')));
+        }
       }
     }
 
@@ -67,9 +69,10 @@ class TunnelsPage extends StatelessWidget {
                 if (action == 'export') {
                   await Clipboard.setData(ClipboardData(
                       text: ConnectionCode.generateMulti(enabled)));
-                  if (context.mounted)
+                  if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content: Text('已复制 ${enabled.length} 条启用隧道的连接码')));
+                  }
                 } else if (action == 'off') {
                   await run(() => controller.saveConfig(cfg.copyWith(apps: [
                         for (final t in cfg.apps) t.copyWith(enabled: 0)
@@ -641,8 +644,9 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
     enabled = (t?.enabled ?? 1) == 1;
     var last = dstPort.text;
     dstPort.addListener(() {
-      if (srcPort.text == last || srcPort.text.isEmpty)
+      if (srcPort.text == last || srcPort.text.isEmpty) {
         srcPort.text = dstPort.text;
+      }
       last = dstPort.text;
     });
   }
@@ -838,19 +842,22 @@ Future<void> _showQuickAddDialog(
             onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
         FilledButton(
             onPressed: () {
-              if (form.currentState!.validate())
+              if (form.currentState!.validate()) {
                 Navigator.pop(dialog, result!.tunnels);
+              }
             },
             child: const Text('同步'))
       ],
     ),
   );
   if (apps == null || !context.mounted) return;
-  if (controller.coreRunning || controller.config != current)
+  if (controller.coreRunning || controller.config != current) {
     throw StateError('运行状态或配置已变化，请重新同步');
+  }
   await controller.saveConfig(current.copyWith(apps: apps));
-  if (context.mounted)
+  if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content:
             Text('已同步，启用 ${apps.where((t) => t.enabled == 1).length} 条隧道')));
+  }
 }
