@@ -52,6 +52,20 @@ class LogStore extends ChangeNotifier {
     }
   }
 
+  Future<void> clearCache() async {
+    clear();
+    await _writes;
+    final dir = await PlatformPaths.configDir();
+    for (final relative in [
+      'log/opl.log',
+      'log/openp2p.log',
+      'virtual/log/openp2p.log'
+    ]) {
+      final file = File(p.join(dir.path, relative));
+      if (await file.exists()) await file.writeAsString('');
+    }
+  }
+
   void clear() {
     if (_disposed) return;
     _lines.clear();

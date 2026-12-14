@@ -29,7 +29,7 @@ class LogExportService {
       final logFiles = await logDir.list().toList();
       for (final entity in logFiles) {
         if (entity is File && entity.path.endsWith('.log')) {
-          final content = utf8.encode(_redact(await entity.readAsString()));
+          final content = utf8.encode(redact(await entity.readAsString()));
           final filename = p.basename(entity.path);
           archive.addFile(ArchiveFile(filename, content.length, content));
           L.d('Added log file: $filename', tag: 'log_export');
@@ -114,7 +114,7 @@ class LogExportService {
     }
   }
 
-  String _redact(String text) => text.replaceAllMapped(
+  static String redact(String text) => text.replaceAllMapped(
         RegExp(r'(token\s*[=:]\s*)\d+', caseSensitive: false),
         (match) => '${match.group(1)}[redacted]',
       );

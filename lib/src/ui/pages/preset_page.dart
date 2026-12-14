@@ -102,7 +102,7 @@ class _PresetPageState extends State<PresetPage> {
 
     if (uid == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    if (controller.config != cfg) {
+    if (controller.coreRunning || controller.config != cfg) {
       messenger.showSnackBar(const SnackBar(content: Text('配置已变更，请重新添加')));
       return;
     }
@@ -126,7 +126,7 @@ class _PresetPageState extends State<PresetPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('预设隧道'),
+        title: const Text('从游戏预设添加'),
         actions: [
           IconButton(
             tooltip: '刷新',

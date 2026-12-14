@@ -15,6 +15,15 @@ class AppSettings {
     required this.autoStart,
     required this.autoStartCore,
     required this.ispWarning,
+    this.clearLogs = false,
+    this.autoUpdate = false,
+    this.fit = 0,
+    this.blur = 0,
+    this.contentOpacity = 65,
+    this.tabOpacity = 45,
+    this.imageOpacity = 60,
+    this.wallpaper = '',
+    this.accent = 0xff0078d4,
   });
 
   final AppThemeMode themeMode;
@@ -28,6 +37,15 @@ class AppSettings {
   final bool autoStart;
   final bool autoStartCore;
   final bool ispWarning;
+  final bool clearLogs;
+  final bool autoUpdate;
+  final int fit;
+  final int blur;
+  final int contentOpacity;
+  final int tabOpacity;
+  final int imageOpacity;
+  final String wallpaper;
+  final int accent;
 
   factory AppSettings.defaults() {
     return const AppSettings(
@@ -57,6 +75,15 @@ class AppSettings {
     bool? autoStart,
     bool? autoStartCore,
     bool? ispWarning,
+    bool? clearLogs,
+    bool? autoUpdate,
+    int? fit,
+    int? blur,
+    int? contentOpacity,
+    int? tabOpacity,
+    int? imageOpacity,
+    String? wallpaper,
+    int? accent,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -70,6 +97,15 @@ class AppSettings {
       autoStart: autoStart ?? this.autoStart,
       autoStartCore: autoStartCore ?? this.autoStartCore,
       ispWarning: ispWarning ?? this.ispWarning,
+      clearLogs: clearLogs ?? this.clearLogs,
+      autoUpdate: autoUpdate ?? this.autoUpdate,
+      fit: fit ?? this.fit,
+      blur: blur ?? this.blur,
+      contentOpacity: contentOpacity ?? this.contentOpacity,
+      tabOpacity: tabOpacity ?? this.tabOpacity,
+      imageOpacity: imageOpacity ?? this.imageOpacity,
+      wallpaper: wallpaper ?? this.wallpaper,
+      accent: accent ?? this.accent,
     );
   }
 
@@ -109,6 +145,15 @@ class AppSettings {
       autoStart: json['autoStart'] as bool? ?? false,
       autoStartCore: json['autoStartCore'] as bool? ?? false,
       ispWarning: json['ispWarning'] as bool? ?? true,
+      clearLogs: json['clearLogs'] as bool? ?? false,
+      autoUpdate: json['autoUpdate'] as bool? ?? false,
+      fit: json['fit'] as int? ?? 0,
+      blur: json['blur'] as int? ?? 0,
+      contentOpacity: json['contentOpacity'] as int? ?? 65,
+      tabOpacity: json['tabOpacity'] as int? ?? 45,
+      imageOpacity: json['imageOpacity'] as int? ?? 60,
+      wallpaper: json['wallpaper'] as String? ?? '',
+      accent: json['accent'] as int? ?? 0xff0078d4,
     );
   }
 
@@ -124,5 +169,14 @@ class AppSettings {
         'autoStart': autoStart,
         'autoStartCore': autoStartCore,
         'ispWarning': ispWarning,
+        'clearLogs': clearLogs,
+        'autoUpdate': autoUpdate,
+        'fit': fit,
+        'blur': blur,
+        'contentOpacity': contentOpacity,
+        'tabOpacity': tabOpacity,
+        'imageOpacity': imageOpacity,
+        'wallpaper': wallpaper,
+        'accent': accent,
       };
 }

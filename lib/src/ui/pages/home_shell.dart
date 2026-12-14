@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../state/app_controller.dart';
 import 'diagnostic_page.dart';
+import 'opl_shell.dart';
 import 'logs_page.dart';
 import 'me_page.dart';
 import 'network_page.dart';
@@ -29,7 +30,10 @@ class _HomeShellState extends State<HomeShell> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 页面加载完成后检查公告
-    if (!_hasCheckedNotices && !widget.booting && widget.bootError == null) {
+    if (!PlatformSupport.isAndroid &&
+        !_hasCheckedNotices &&
+        !widget.booting &&
+        widget.bootError == null) {
       _hasCheckedNotices = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _checkNotices();
@@ -59,6 +63,8 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     }
+
+    if (PlatformSupport.isAndroid) return const OplShell();
 
     final desktopPages = const [
       TunnelsPage(),

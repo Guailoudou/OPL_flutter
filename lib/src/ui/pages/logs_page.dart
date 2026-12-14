@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'dart:async';
 
@@ -112,7 +113,7 @@ class _LogsPageState extends State<LogsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('日志'),
+        title: Text(PlatformSupport.isAndroid ? '运行日志' : '日志'),
         actions: [
           // 自动滚动开关
           IconButton(
@@ -134,23 +135,40 @@ class _LogsPageState extends State<LogsPage> {
                 ? const Icon(Icons.auto_fix_high)
                 : const Icon(Icons.auto_fix_off),
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: '导出日志',
-            onPressed: PlatformSupport.isWeb ? null : _exportLogs,
-            icon: const Icon(Icons.download),
-          ),
-          IconButton(
-            tooltip: '清空',
-            onPressed: logs.clear,
-            icon: const Icon(Icons.delete_sweep),
-          ),
-          if (controller.coreRunning)
+          if (PlatformSupport.isAndroid)
             IconButton(
-              tooltip: '停止核心',
-              onPressed: controller.stopCore,
-              icon: const Icon(Icons.stop),
+                tooltip: '复制日志',
+                icon: const Icon(Icons.copy_outlined),
+                onPressed: logs.lines.isEmpty
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(
+                            text: LogExportService.redact(
+                                logs.lines.join('\n'))));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已复制日志')));
+                        }
+                      })
+          else ...[
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: '导出日志',
+              onPressed: PlatformSupport.isWeb ? null : _exportLogs,
+              icon: const Icon(Icons.download),
             ),
+            IconButton(
+              tooltip: '清空',
+              onPressed: logs.clear,
+              icon: const Icon(Icons.delete_sweep),
+            ),
+            if (controller.coreRunning)
+              IconButton(
+                tooltip: '停止核心',
+                onPressed: controller.stopCore,
+                icon: const Icon(Icons.stop),
+              ),
+          ],
         ],
       ),
       body: logs.lines.isEmpty
@@ -163,7 +181,10 @@ class _LogsPageState extends State<LogsPage> {
                 final line = logs.lines[i];
                 return SelectableText(
                   line,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(fontFamily: 'monospace'),
                 );
               },
             ),

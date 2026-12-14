@@ -1,3 +1,5 @@
+import 'dart:convert';
+import '../core/remote_json.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -41,31 +43,57 @@ class UpdateTile extends StatelessWidget {
     }
     return Column(children: [
       tile,
-      for (final version in {installedVersion, latestVersion}.whereType<String>())
-        ListTile(
+      ListTile(
           leading: const Icon(Icons.history),
-          title: Text('$version 更新日志'),
+          title: const Text('更新日志'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
-            final notes = updateService.releaseNotes(version);
+            final versions = fetchOplFile('json/releases-v1.json', (body) {
+              final json = jsonDecode(body) as Map;
+              if (json['schemaVersion'] != 1) throw const FormatException();
+              return (json['versions'] as List)
+                  .whereType<String>()
+                  .where((v) => RegExp(r'^\d+\.\d+\.\d+$').hasMatch(v))
+                  .toList();
+            });
             showDialog<void>(
-              context: context,
-              builder: (context) => AlertDialog(
-                title: Text('$version 更新日志'),
-                scrollable: true,
-                content: FutureBuilder<String>(
-                  future: notes,
-                  builder: (_, snapshot) {
-                    if (snapshot.hasError) return const Text('无法获取更新日志，请稍后重试。');
-                    if (!snapshot.hasData) return const LinearProgressIndicator();
-                    return SelectableText(snapshot.data!);
-                  },
-                ),
-                actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭'))],
-              ),
-            );
-          },
-        ),
+                context: context,
+                builder: (ctx) => AlertDialog(
+                        title: const Text('更新日志'),
+                        scrollable: true,
+                        content: SizedBox(
+                            width: 520,
+                            child: FutureBuilder(
+                                future: versions,
+                                builder: (_, snapshot) => Column(children: [
+                                      if (snapshot.connectionState ==
+                                          ConnectionState.waiting)
+                                        const LinearProgressIndicator(),
+                                      if (snapshot.hasError)
+                                        const Text('历史版本列表获取失败'),
+                                      for (final version in {
+                                        latestVersion,
+                                        installedVersion,
+                                        ...?snapshot.data
+                                      }.whereType<String>())
+                                        ExpansionTile(
+                                            title: Text('v$version'),
+                                            subtitle:
+                                                version == installedVersion
+                                                    ? const Text('当前版本')
+                                                    : null,
+                                            children: [
+                                              _Notes(
+                                                  version: version,
+                                                  service: updateService)
+                                            ]),
+                                    ]))),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('关闭'))
+                        ]));
+          }),
     ]);
   }
 
@@ -162,4 +190,24 @@ class UpdateTile extends StatelessWidget {
   Future<void> _checkUpdate(BuildContext context, UpdateService service) async {
     await service.checkAllUpdates();
   }
+}
+
+class _Notes extends StatefulWidget {
+  const _Notes({required this.version, required this.service});
+  final String version;
+  final UpdateService service;
+  @override
+  State<_Notes> createState() => _NotesState();
+}
+
+class _NotesState extends State<_Notes> {
+  late final notes = widget.service.releaseNotes(widget.version);
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+      future: notes,
+      builder: (_, snapshot) => snapshot.hasError
+          ? const Text('无法获取更新日志')
+          : snapshot.hasData
+              ? SelectableText(snapshot.data!)
+              : const LinearProgressIndicator());
 }

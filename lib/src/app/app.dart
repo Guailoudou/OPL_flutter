@@ -10,6 +10,7 @@ import '../state/app_controller.dart';
 import '../utils/logger.dart';
 import 'navigation.dart';
 import '../ui/pages/home_shell.dart';
+import '../ui/opl_theme.dart';
 
 class AppRoot extends StatefulWidget {
   const AppRoot({super.key});
@@ -269,16 +270,20 @@ class _AppRootState extends State<AppRoot> with WindowListener {
       title: 'OPL联机工具',
       navigatorKey: rootNavigatorKey,
       themeMode: controller.themeMode,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.deepPurple,
-        brightness: Brightness.light,
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.deepPurple,
-        brightness: Brightness.dark,
-      ),
+      theme: PlatformSupport.isAndroid
+          ? oplTheme(controller.settings, Brightness.light)
+          : ThemeData(
+              useMaterial3: true,
+              colorSchemeSeed: Colors.deepPurple,
+              brightness: Brightness.light,
+            ),
+      darkTheme: PlatformSupport.isAndroid
+          ? oplTheme(controller.settings, Brightness.dark)
+          : ThemeData(
+              useMaterial3: true,
+              colorSchemeSeed: Colors.deepPurple,
+              brightness: Brightness.dark,
+            ),
       home: HomeShell(
         bootError: controller.bootError,
         booting: controller.booting,

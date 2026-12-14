@@ -77,6 +77,7 @@ class AppController extends ChangeNotifier {
   // 预加载的公告数据
   List<Notice> _cachedNotices = [];
   bool _noticesLoaded = false;
+  bool noticeError = false;
 
   // Expose settings store for external access
   SettingsStore get settingsStore => _settingsStore;
@@ -141,9 +142,37 @@ class AppController extends ChangeNotifier {
     // 先渲染主界面，再让更新检查和公告预加载在后台继续执行。
     if (initialized) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(updateService.checkAllUpdates());
-        unawaited(_preloadNotices());
+        if (_disposed) return;
+        if (PlatformSupport.isAndroid) {
+          unawaited(_androidStartup());
+        } else {
+          unawaited(updateService.checkAllUpdates());
+          unawaited(_preloadNotices());
+        }
       });
+    }
+  }
+
+  Future<void> _androidStartup() async {
+    if (settings.autoStartCore && !coreRunning) {
+      try {
+        await startCore();
+      } catch (e) {
+        logs.add('启动服务失败：$e');
+      }
+    }
+    if (_disposed) return;
+    unawaited(_checkNotices());
+    await updateService.checkAllUpdates();
+    if (!_disposed &&
+        settings.autoUpdate &&
+        updateService.getState(UpdateComponent.app) ==
+            UpdateState.updateAvailable) {
+      try {
+        await updateService.downloadAndInstall(UpdateComponent.app);
+      } catch (e) {
+        logs.add('更新失败：$e');
+      }
     }
   }
 
@@ -208,12 +237,16 @@ class AppController extends ChangeNotifier {
     try {
       final service = NoticeService();
       final response = await service.fetchNotices();
-      if (response != null) {
-        _cachedNotices = response.notices.reversed.toList();
-        _noticesLoaded = true;
-        L.d('preloaded ${_cachedNotices.length} notices', tag: 'app');
-        notifyListeners(); // 通知 UI 更新
+      if (_disposed) return;
+      noticeError = response == null;
+      _noticesLoaded = true;
+      if (response == null) {
+        notifyListeners();
+        return;
       }
+      _cachedNotices = response.notices.reversed.toList();
+      L.d('preloaded ${_cachedNotices.length} notices', tag: 'app');
+      notifyListeners();
     } catch (e) {
       L.e('failed to preload notices', tag: 'app', error: e);
     }
@@ -379,6 +412,9 @@ class AppController extends ChangeNotifier {
       _coreLoggedIn = false;
     }
     _logs.add('[core] stopped');
+    if (PlatformSupport.isAndroid && settings.clearLogs) {
+      await logs.clearCache();
+    }
     notifyListeners();
   }
 

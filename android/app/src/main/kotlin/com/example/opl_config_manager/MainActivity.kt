@@ -18,12 +18,48 @@ class MainActivity : FlutterActivity() {
     private var pendingCoreResult: MethodChannel.Result? = null
     private var pendingCoreIntent: Intent? = null
     private val vpnRequestCode = 1338
+    private val imageRequestCode = 1339
+    private var imageResult: MethodChannel.Result? = null
+    private val backgrounds get() = File(filesDir, "backgrounds")
     
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "chooseBackground" -> {
+                    if (imageResult != null) return@setMethodCallHandler result.error("BUSY", "Picker open", null)
+                    imageResult = result
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "image/*"
+                        }, imageRequestCode)
+                    } catch (e: Exception) {
+                        imageResult = null
+                        result.error("IMAGE", e.message, null)
+                    }
+                }
+                "clearBackground" -> {
+                    backgrounds.listFiles()?.forEach { it.delete() }
+                    result.success(null)
+                }
+                "traffic" -> result.success(runCatching { File(filesDir, "opl-traffic").readText() }.getOrNull())
+                "detectPort" -> kotlin.concurrent.thread {
+                    val port = runCatching { LanDiscovery.detect(applicationContext) }.getOrNull()
+                    runOnUiThread { result.success(port) }
+                }
+                "lanPort" -> {
+                    val port = call.argument<Int>("port") ?: 0
+                    if (port in 0..65535) {
+                        runCatching { startService(Intent(this, Openp2pCoreService::class.java).apply {
+                            action = Openp2pCoreService.ACTION_LAN
+                            putExtra("port", port)
+                        }) }
+                    }
+                    result.success(null)
+                }
                 "startCore" -> {
                     val baseDir = call.argument<String>("baseDir") ?: ""
                     val token = call.argument<String>("token") ?: ""
@@ -36,6 +72,7 @@ class MainActivity : FlutterActivity() {
                         putExtra(Openp2pCoreService.EXTRA_SHARE_BANDWIDTH, shareBandwidth)
                         putExtra(Openp2pCoreService.EXTRA_LOG_LEVEL, logLevel)
                     }
+                    call.argument<String>("wireguard")?.let { intent.putExtra("wireguard", it) }
                     if (pendingCoreResult != null) {
                         result.error("CORE_STARTING", "VPN authorization is pending", null)
                         return@setMethodCallHandler
@@ -132,6 +169,44 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Legacy activity result bridge for FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == imageRequestCode) {
+            val callback = imageResult ?: return
+            imageResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || uri.scheme != "content") {
+                callback.success(null)
+                return
+            }
+            kotlin.concurrent.thread {
+                val file = File(backgrounds, "bg-${System.nanoTime()}")
+                try {
+                    backgrounds.mkdirs()
+                    requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(32768)
+                            var total = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= 20 * 1024 * 1024)
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                    require(bounds.outWidth in 1..16000 && bounds.outHeight in 1..16000)
+                    require(bounds.outWidth.toLong() * bounds.outHeight <= 50000000)
+                    backgrounds.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                    runOnUiThread { callback.success(file.path) }
+                } catch (e: Exception) {
+                    file.delete()
+                    runOnUiThread { callback.error("IMAGE", "Image unavailable", null) }
+                }
+            }
+            return
+        }
         if (requestCode != vpnRequestCode) return
         val result = pendingCoreResult
         val intent = pendingCoreIntent

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../core/android_core_service.dart';
 import '../core/ohos_core_service.dart';
 import '../core/config_models.dart';
+import '../core/config_store.dart';
 import '../core/platform_paths.dart';
 import '../core/platform_support.dart';
 import 'log_store.dart';
@@ -26,11 +27,25 @@ class CoreRunner {
   bool _stopping = false;
   bool get busy => _androidStarting || _desktopStarting || _stopping;
   int _generation = 0;
+  int? virtualId;
+  AppTunnel? _lanTunnel;
+  int _lastPort = 0;
 
   void _output(String line) {
     if (_disposed) return;
     logs.add(line);
-    if (status.update(line)) onStateChanged?.call();
+    if (!status.update(line)) return;
+    final tunnel = _lanTunnel;
+    if (tunnel != null) {
+      final port = status.connected(tunnel) ? tunnel.srcPort : 0;
+      if (port != _lastPort) {
+        _lastPort = port;
+        unawaited(AndroidCoreService.announce(port).catchError((Object _) {
+          logs.add('局域网发现不可用');
+        }));
+      }
+    }
+    onStateChanged?.call();
   }
 
   Process? _process;
@@ -79,6 +94,10 @@ class CoreRunner {
         return;
       }
       _androidRunning = running;
+      if (!running) {
+        virtualId = null;
+        _lanTunnel = null;
+      }
       if (running) {
         final dir = await PlatformPaths.configDir();
         if (_disposed || generation != _generation) return;
@@ -101,12 +120,24 @@ class CoreRunner {
       _androidStarting ||
       _process != null;
 
-  Future<void> start(ConfigRoot config) async {
+  Future<void> start(ConfigRoot config,
+      {String? wireguard, int? address}) async {
     if (_disposed || busy || isRunning) return;
     _generation++;
     status = OpenP2pStatus();
     if (PlatformSupport.isAndroidLike) {
-      await _startMobileCore(config);
+      virtualId = address;
+      final tcp = config.apps
+          .where((t) => t.enabled == 1 && t.protocol.toLowerCase() == 'tcp');
+      _lanTunnel =
+          PlatformSupport.isAndroid && tcp.length == 1 ? tcp.first : null;
+      _lastPort = 0;
+      try {
+        await _startMobileCore(config, wireguard);
+      } catch (_) {
+        virtualId = null;
+        rethrow;
+      }
       return;
     }
     if (!PlatformPaths.isDesktop) {
@@ -154,7 +185,7 @@ class CoreRunner {
     }));
   }
 
-  Future<void> _startMobileCore(ConfigRoot config) async {
+  Future<void> _startMobileCore(ConfigRoot config, String? wireguard) async {
     if (!PlatformSupport.isAndroidLike) return;
     if (_androidStarting || _androidRunning) return;
 
@@ -163,7 +194,13 @@ class CoreRunner {
     final platformName = PlatformSupport.isOhos ? 'ohos' : 'android';
     try {
       final dir = await PlatformPaths.configDir();
-      final dirPath = dir.path;
+      final dirPath =
+          wireguard == null ? dir.path : p.join(dir.path, 'virtual');
+      if (wireguard != null) {
+        await ConfigStore(
+                fileProvider: () async => File(p.join(dirPath, 'config.json')))
+            .save(config);
+      }
       // The OHOS VPN extension and the Flutter UI share this app sandbox. The
       // native core writes its log to the same directory that the reader polls.
       await Directory(p.join(dirPath, 'log')).create(recursive: true);
@@ -178,6 +215,7 @@ class CoreRunner {
               logLevel: config.logLevel,
             )
           : await AndroidCoreService.startCore(
+              wireguard: wireguard,
               baseDir: dirPath,
               token: config.network.token.toString(),
               shareBandwidth: config.network.shareBandwidth,
@@ -216,6 +254,8 @@ class CoreRunner {
             ? await OhosCoreService.stopCore()
             : await AndroidCoreService.stopCore();
         if (!success) throw StateError('Failed to stop native core');
+        virtualId = null;
+        _lanTunnel = null;
         _androidRunning = false;
         await _stopAndroidLogReader();
         status = OpenP2pStatus();

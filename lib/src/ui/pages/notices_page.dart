@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/notice_service.dart';
+import '../../core/platform_support.dart';
 import '../../state/app_controller.dart';
 import '../../utils/logger.dart';
 
@@ -18,7 +19,7 @@ class _NoticesPageState extends State<NoticesPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 检查新公告（使用预加载的数据）
-    if (!_hasCheckedNewNotice) {
+    if (!PlatformSupport.isAndroid && !_hasCheckedNewNotice) {
       final controller = Provider.of<AppController>(context, listen: false);
       if (controller.noticesLoaded) {
         _hasCheckedNewNotice = true;
@@ -130,7 +131,9 @@ class _NoticesPageState extends State<NoticesPage> {
           body: isLoading
               ? const Center(child: CircularProgressIndicator())
               : notices.isEmpty
-                  ? const Center(child: Text('暂无公告'))
+                  ? Center(
+                      child: Text(
+                          controller.noticeError ? '公告获取失败，请刷新重试' : '暂无公告'))
                   : ListView.builder(
                       padding: const EdgeInsets.all(12),
                       itemCount: notices.length,

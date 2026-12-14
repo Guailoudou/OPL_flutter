@@ -10,6 +10,7 @@ import '../../state/app_controller.dart';
 import '../../core/uid.dart';
 import '../widgets/status_dot.dart';
 import 'preset_page.dart';
+import 'opl_shell.dart' show copyText;
 
 class TunnelsPage extends StatelessWidget {
   const TunnelsPage({super.key});
@@ -39,6 +40,242 @@ class TunnelsPage extends StatelessWidget {
       }
     }
 
+    Future<void> add() async {
+      if (controller.coreRunning) {
+        await _showConfigLockedDialog(context);
+        return;
+      }
+      final created = await showDialog<AppTunnel>(
+        context: context,
+        builder: (_) => TunnelEditorDialog(localUid: cfg.network.node),
+      );
+      if (created != null) {
+        await run(() => controller.upsertTunnel(created));
+      }
+    }
+
+    Widget tile(BuildContext context, int i) {
+      final tunnel = cfg.apps[i];
+      final active = controller.coreRunning &&
+          controller.coreRunner.virtualId == null &&
+          tunnel.enabled == 1;
+      final status = !active
+          ? _TunnelStatus.disabled
+          : runtime.connected(tunnel)
+              ? _TunnelStatus.connected
+              : _TunnelStatus.starting;
+      return _TunnelTile(
+        index: i,
+        tunnel: tunnel,
+        status: status,
+        problem: active ? runtime.problem(tunnel) : null,
+        canMoveUp: i > 0,
+        canMoveDown: i + 1 < cfg.apps.length,
+        onToggle: (v) async {
+          if (controller.coreRunning) {
+            await _showConfigLockedDialog(context);
+            return;
+          }
+          await run(() => controller.toggleTunnelEnabled(i, v));
+        },
+        onAction: (action, tapPosition) async {
+          switch (action) {
+            case _TunnelAction.edit:
+              if (controller.coreRunning) {
+                await _showConfigLockedDialog(context);
+                return;
+              }
+              final updated = await showDialog<AppTunnel>(
+                context: context,
+                builder: (_) => TunnelEditorDialog(
+                    initial: tunnel, localUid: cfg.network.node),
+              );
+              if (updated != null) {
+                await run(() => controller.upsertTunnel(updated, index: i));
+              }
+              return;
+            case _TunnelAction.copyIp:
+              await Clipboard.setData(
+                ClipboardData(text: tunnel.localLoopback),
+              );
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已复制：${tunnel.localLoopback}')),
+                );
+              }
+              return;
+            case _TunnelAction.exportCode:
+              final code = ConnectionCode.generate(tunnel);
+              await Clipboard.setData(ClipboardData(text: code));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已复制连接码：$code')),
+                );
+              }
+              return;
+            case _TunnelAction.up:
+            case _TunnelAction.down:
+              await run(() async {
+                final apps = [...cfg.apps]..removeAt(i);
+                apps.insert(action == _TunnelAction.up ? i - 1 : i + 1, tunnel);
+                await controller.saveConfig(cfg.copyWith(apps: apps));
+              });
+              return;
+            case _TunnelAction.delete:
+              if (controller.coreRunning) {
+                await _showConfigLockedDialog(context);
+                return;
+              }
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (_) => AlertDialog(
+                  title: const Text('删除隧道'),
+                  content: Text('确认删除「${tunnel.appName}」？'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('删除'),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true) {
+                await run(() => controller.deleteTunnel(i));
+              }
+              return;
+          }
+        },
+      );
+    }
+
+    if (PlatformSupport.isAndroid) {
+      final uid = runtime.node ?? cfg.network.node;
+      final locked = controller.coreRunning || controller.coreRunner.busy;
+      return Scaffold(
+        body: ReorderableListView.builder(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+          buildDefaultDragHandles: false,
+          header:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 10, runSpacing: 6, children: [
+              OutlinedButton.icon(
+                  onPressed: locked
+                      ? null
+                      : () =>
+                          run(() => _showQuickAddDialog(context, controller)),
+                  icon: const Icon(Icons.content_paste, size: 17),
+                  label: const Text('快速添加')),
+              FilledButton.icon(
+                  onPressed: locked ? null : add,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('新建连接')),
+            ]),
+            const SizedBox(height: 6),
+            Card(
+                child: Column(children: [
+              ListTile(
+                  leading: const Icon(Icons.person_outline),
+                  title: const Text('本机 UID'),
+                  subtitle: SelectableText(uid,
+                      style: const TextStyle(
+                          fontFamily: 'monospace', fontSize: 15)),
+                  trailing: IconButton(
+                      tooltip: '复制本机 UID',
+                      onPressed: () => copyText(context, uid, '本机 UID'),
+                      icon: const Icon(Icons.copy_outlined))),
+              const Divider(height: 1),
+              ListTile(
+                  leading: const Icon(Icons.share_outlined),
+                  title: const Text('共享带宽'),
+                  trailing: TextButton(
+                      onPressed: locked
+                          ? null
+                          : () async {
+                              final form = GlobalKey<FormState>();
+                              var value = cfg.network.shareBandwidth;
+                              final changed = await showDialog<int>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                          title: const Text('共享带宽'),
+                                          content: Form(
+                                              key: form,
+                                              child: TextFormField(
+                                                  initialValue: '$value',
+                                                  keyboardType:
+                                                      TextInputType.number,
+                                                  autofocus: true,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                          suffixText: 'Mbps'),
+                                                  validator: (text) {
+                                                    value = int.tryParse(
+                                                            text?.trim() ??
+                                                                '') ??
+                                                        -1;
+                                                    return value < 0 ||
+                                                            value > 2147483647
+                                                        ? '请输入有效的非负整数'
+                                                        : null;
+                                                  })),
+                                          actions: [
+                                            TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx),
+                                                child: const Text('取消')),
+                                            FilledButton(
+                                                onPressed: () {
+                                                  if (form.currentState!
+                                                      .validate()) {
+                                                    Navigator.pop(ctx, value);
+                                                  }
+                                                },
+                                                child: const Text('保存'))
+                                          ]));
+                              if (changed != null) {
+                                await run(() =>
+                                    controller.updateShareBandwidth(changed));
+                              }
+                            },
+                      child: Text('${cfg.network.shareBandwidth} Mbps'))),
+            ])),
+            if (cfg.apps.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 38, horizontal: 18),
+                  child: Center(
+                      child: Column(children: [
+                    Icon(Icons.link_outlined, size: 38),
+                    SizedBox(height: 12),
+                    Text('还没有任何隧道',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 17)),
+                    SizedBox(height: 8),
+                    Text('点击“新建连接”手动配置，或复制好友联机码后点击“快速添加”。',
+                        textAlign: TextAlign.center)
+                  ])))
+            else
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('拖动左侧把手可调整排序')),
+          ]),
+          itemCount: cfg.apps.length,
+          itemBuilder: (ctx, i) =>
+              KeyedSubtree(key: ObjectKey(cfg.apps[i]), child: tile(ctx, i)),
+          onReorder: (from, to) {
+            if (locked) return;
+            if (to > from) to--;
+            if (to == from) return;
+            final apps = [...cfg.apps];
+            final moved = apps.removeAt(from);
+            apps.insert(to, moved);
+            run(() => controller.saveConfig(cfg.copyWith(apps: apps)));
+          },
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('隧道'),
@@ -123,121 +360,14 @@ class TunnelsPage extends StatelessWidget {
                   return _PathBanner();
                 }
                 final i = idx - 1;
-                final tunnel = cfg.apps[i];
-                final active = controller.coreRunning && tunnel.enabled == 1;
-                final status = !active
-                    ? _TunnelStatus.disabled
-                    : runtime.connected(tunnel)
-                        ? _TunnelStatus.connected
-                        : _TunnelStatus.starting;
-                return _TunnelTile(
-                  tunnel: tunnel,
-                  status: status,
-                  problem: active ? runtime.problem(tunnel) : null,
-                  canMoveUp: i > 0,
-                  canMoveDown: i + 1 < cfg.apps.length,
-                  onToggle: (v) async {
-                    if (controller.coreRunning) {
-                      await _showConfigLockedDialog(context);
-                      return;
-                    }
-                    await run(() => controller.toggleTunnelEnabled(i, v));
-                  },
-                  onAction: (action, tapPosition) async {
-                    switch (action) {
-                      case _TunnelAction.edit:
-                        if (controller.coreRunning) {
-                          await _showConfigLockedDialog(context);
-                          return;
-                        }
-                        final updated = await showDialog<AppTunnel>(
-                          context: context,
-                          builder: (_) => TunnelEditorDialog(
-                              initial: tunnel, localUid: cfg.network.node),
-                        );
-                        if (updated != null) {
-                          await run(
-                              () => controller.upsertTunnel(updated, index: i));
-                        }
-                        return;
-                      case _TunnelAction.copyIp:
-                        await Clipboard.setData(
-                          ClipboardData(text: tunnel.localLoopback),
-                        );
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text('已复制：${tunnel.localLoopback}')),
-                          );
-                        }
-                        return;
-                      case _TunnelAction.exportCode:
-                        final code = ConnectionCode.generate(tunnel);
-                        await Clipboard.setData(ClipboardData(text: code));
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('已复制连接码：$code')),
-                          );
-                        }
-                        return;
-                      case _TunnelAction.up:
-                      case _TunnelAction.down:
-                        await run(() async {
-                          final apps = [...cfg.apps]..removeAt(i);
-                          apps.insert(
-                              action == _TunnelAction.up ? i - 1 : i + 1,
-                              tunnel);
-                          await controller.saveConfig(cfg.copyWith(apps: apps));
-                        });
-                        return;
-                      case _TunnelAction.delete:
-                        if (controller.coreRunning) {
-                          await _showConfigLockedDialog(context);
-                          return;
-                        }
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (_) => AlertDialog(
-                            title: const Text('删除隧道'),
-                            content: Text('确认删除「${tunnel.appName}」？'),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, false),
-                                child: const Text('取消'),
-                              ),
-                              FilledButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text('删除'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (ok == true) {
-                          await run(() => controller.deleteTunnel(i));
-                        }
-                        return;
-                    }
-                  },
-                );
+                return tile(context, i);
               },
             ),
           ),
         ],
       ),
       floatingActionButton: _FabRow(
-        onAdd: () async {
-          if (controller.coreRunning) {
-            await _showConfigLockedDialog(context);
-            return;
-          }
-          final created = await showDialog<AppTunnel>(
-            context: context,
-            builder: (_) => TunnelEditorDialog(localUid: cfg.network.node),
-          );
-          if (created != null) {
-            await run(() => controller.upsertTunnel(created));
-          }
-        },
+        onAdd: add,
         onQuickAdd: () async {
           if (controller.coreRunning) {
             await _showConfigLockedDialog(context);
@@ -432,6 +562,7 @@ enum _TunnelAction { edit, copyIp, exportCode, delete, up, down }
 
 class _TunnelTile extends StatelessWidget {
   const _TunnelTile({
+    required this.index,
     required this.tunnel,
     required this.status,
     required this.problem,
@@ -441,6 +572,7 @@ class _TunnelTile extends StatelessWidget {
     required this.onAction,
   });
 
+  final int index;
   final String? problem;
   final bool canMoveUp, canMoveDown;
   final AppTunnel tunnel;
@@ -492,6 +624,85 @@ class _TunnelTile extends StatelessWidget {
       }
     }
 
+    if (PlatformSupport.isAndroid) {
+      void act(_TunnelAction action) => onAction(action, Offset.zero);
+      final error = Theme.of(context).colorScheme.error;
+      return Card(
+          child: Padding(
+              padding: const EdgeInsets.only(right: 10, top: 6, bottom: 6),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      ReorderableDragStartListener(
+                          index: index,
+                          enabled: !running,
+                          child: const SizedBox.square(
+                              dimension: 44,
+                              child: Icon(Icons.drag_indicator,
+                                  semanticLabel: '拖动排序'))),
+                      StatusDot(
+                          color: problem == null
+                              ? _statusColor(context, status)
+                              : error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(
+                              tunnel.appName.isEmpty ? '自定义' : tunnel.appName,
+                              style: Theme.of(context).textTheme.titleMedium)),
+                      Switch(
+                          value: tunnel.enabled == 1,
+                          onChanged: running ? null : onToggle),
+                    ]),
+                    Padding(
+                        padding: const EdgeInsets.only(left: 16),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                  '${tunnel.protocol.toUpperCase()}  ·  ${tunnel.peerNode}:${tunnel.dstPort}'),
+                              if (problem != null)
+                                Text(problem!, style: TextStyle(color: error))
+                              else
+                                Text(
+                                    status == _TunnelStatus.connected
+                                        ? '正在监听'
+                                        : status == _TunnelStatus.starting
+                                            ? '连接中'
+                                            : tunnel.enabled == 1
+                                                ? '未启动'
+                                                : '未启用',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall),
+                              const Divider(),
+                              const Text('本地连接地址'),
+                              Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    TextButton.icon(
+                                        onPressed: () =>
+                                            act(_TunnelAction.copyIp),
+                                        icon: const Icon(Icons.copy_outlined,
+                                            size: 16),
+                                        label: Text(tunnel.localLoopback,
+                                            style: const TextStyle(
+                                                fontFamily: 'monospace'))),
+                                    IconButton(
+                                        tooltip: '编辑隧道',
+                                        onPressed: running
+                                            ? null
+                                            : () => act(_TunnelAction.edit),
+                                        icon: const Icon(Icons.edit_outlined)),
+                                    IconButton(
+                                        tooltip: '删除隧道',
+                                        onPressed: running
+                                            ? null
+                                            : () => act(_TunnelAction.delete),
+                                        icon: const Icon(Icons.delete_outline)),
+                                  ])
+                            ]))
+                  ])));
+    }
     return GestureDetector(
       onTapDown: (d) => lastTapPos = d.globalPosition,
       onLongPress: () => showActions(lastTapPos),
@@ -675,15 +886,14 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _Field(
-                    label: '隧道名称（AppName）', controller: name, hint: '例如：自定义隧道'),
+                _Field(label: '名称', controller: name, hint: '例如：自定义隧道'),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   // Retain compatibility with the OHOS Flutter SDK.
                   // ignore: deprecated_member_use
                   value: protocol,
                   decoration: const InputDecoration(
-                    labelText: '协议（Protocol）',
+                    labelText: '通讯协议 *',
                     border: OutlineInputBorder(),
                   ),
                   items: const [
@@ -700,39 +910,49 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
                 ),
                 const SizedBox(height: 10),
                 _Field(
-                  label: '远程 UID（PeerNode）*',
+                  label: '房主 UID *',
                   controller: peerNode,
-                  hint: '对方的 UID',
+                  hint: '输入房主的 UID',
                   validator: (value) =>
                       Uid.peerError(value?.trim() ?? '', widget.localUid),
                 ),
                 const SizedBox(height: 10),
                 _Field(
-                  label: '远程端口（DstPort）*',
+                  label: '远程端口 *',
                   controller: dstPort,
                   inputType: TextInputType.number,
                   hint: '1–65535',
                 ),
                 const SizedBox(height: 10),
                 _Field(
-                  label: '本地端口（SrcPort）*',
+                  label: '本地端口',
                   controller: srcPort,
                   inputType: TextInputType.number,
                   hint: '1–65535',
                 ),
                 const SizedBox(height: 10),
-                SwitchListTile(
-                  value: enabled,
-                  onChanged: (v) => setState(() => enabled = v),
-                  title: const Text('启用（Enabled）'),
-                  contentPadding: EdgeInsets.zero,
-                ),
+                if (!PlatformSupport.isAndroid)
+                  SwitchListTile(
+                    value: enabled,
+                    onChanged: (v) => setState(() => enabled = v),
+                    title: const Text('启用（Enabled）'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
               ],
             ),
           ),
         ),
       ),
       actions: [
+        if (!isEdit && PlatformSupport.isAndroid)
+          TextButton(
+              onPressed: () {
+                final nav = Navigator.of(context);
+                nav.pop();
+                nav.push(MaterialPageRoute<void>(
+                    builder: (_) => const PresetPage()));
+              },
+              child: const Text('使用预设')),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
@@ -759,7 +979,7 @@ class _TunnelEditorDialogState extends State<TunnelEditorDialog> {
             );
             Navigator.pop(context, t);
           },
-          child: const Text('保存'),
+          child: Text(isEdit ? '保存更改' : '添加隧道'),
         ),
       ],
     );
@@ -806,6 +1026,19 @@ Future<void> _showQuickAddDialog(
   final current = controller.config;
   if (current == null) return;
   final form = GlobalKey<FormState>();
+  String? initial;
+  if (PlatformSupport.isAndroid) {
+    try {
+      final text =
+          (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+      if (text != null &&
+          text.length <= 8192 &&
+          ConnectionCode.parse(text, current: current).isSuccess) {
+        initial = text;
+      }
+    } on PlatformException {/* Manual input is still available. */}
+    if (!context.mounted) return;
+  }
   ConnectionCodeResult? result;
   final apps = await showDialog<List<AppTunnel>>(
     context: context,
@@ -824,7 +1057,8 @@ Future<void> _showQuickAddDialog(
                     'TCP：UID:远程端口\n完整：协议:UID:远程端口[:本地端口]\n1 为 TCP，2 为 UDP。多条用分号分隔。省略本地端口时沿用原值，新建时与远程端口相同。'),
                 const SizedBox(height: 16),
                 TextFormField(
-                    autofocus: true,
+                    initialValue: initial,
+                    autofocus: initial == null,
                     maxLines: 3,
                     decoration: const InputDecoration(
                         labelText: '连接码',

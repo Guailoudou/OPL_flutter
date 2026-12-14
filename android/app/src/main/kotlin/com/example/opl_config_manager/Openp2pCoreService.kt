@@ -26,6 +26,8 @@ class Openp2pCoreService : VpnService() {
     }
     @Volatile private var stopping = false
     @Volatile private var coreStarted = false
+    private val lan = LanDiscovery()
+    private var virtual: VirtualLan? = null
     private val vpnBridge by lazy { AndroidVpnBridge(this) }
 
     override fun onCreate() {
@@ -34,6 +36,11 @@ class Openp2pCoreService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_LAN) {
+            if (coreStarted && !stopping && virtual == null) lan.announce(intent.getIntExtra("port", 0))
+            if (!coreStarted) stopSelf()
+            return if (virtual == null) START_STICKY else START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             preferences.edit().putBoolean(KEY_DESIRED_RUNNING, false).commit()
             stopping = true
@@ -56,6 +63,23 @@ class Openp2pCoreService : VpnService() {
                 ?: preferences.getInt(EXTRA_SHARE_BANDWIDTH, 0)
             val logLevel = intent?.getIntExtra(EXTRA_LOG_LEVEL, 1)
                 ?: preferences.getInt(EXTRA_LOG_LEVEL, 1)
+            val config = intent?.getStringExtra("wireguard")
+            if (config != null) {
+                preferences.edit().putBoolean(KEY_DESIRED_RUNNING, false).apply()
+                coreStarted = true
+                stopping = false
+                val session = VirtualLan(this) { if (!stopping) stopSelf() }
+                virtual = session
+                executor.execute {
+                    try {
+                        session.start(config)
+                        if (!stopping) runCore(baseDir, token, shareBandwidth, logLevel)
+                    } catch (_: Exception) {
+                        Log.e(TAG, "Virtual network setup failed")
+                    } finally { stopSelf() }
+                }
+                return START_NOT_STICKY
+            }
             preferences.edit()
                 .putBoolean(KEY_DESIRED_RUNNING, true)
                 .putString(EXTRA_BASE_DIR, baseDir)
@@ -140,7 +164,8 @@ class Openp2pCoreService : VpnService() {
     override fun onDestroy() {
         stopping = true
         coreStarted = false
-        vpnBridge.stop()
+        lan.announce(0)
+        if (virtual == null) vpnBridge.stop() else virtual?.stop()
         try {
             Openp2p.stopModule()
         } catch (t: Throwable) {
@@ -182,6 +207,7 @@ class Openp2pCoreService : VpnService() {
 
     companion object {
         private const val TAG = "OPL-Core"
+        const val ACTION_LAN = "com.example.opl_config_manager.action.LAN"
         const val ACTION_START = "com.example.opl_config_manager.action.START_CORE"
         const val ACTION_STOP = "com.example.opl_config_manager.action.STOP_CORE"
         const val EXTRA_BASE_DIR = "baseDir"
