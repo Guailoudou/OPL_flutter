@@ -71,45 +71,47 @@ class _OplShellState extends State<OplShell> {
       return Column(
         children: [
           // Brand Header (matching WPF top-left OPL icon + title + subtitle)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 16, 12, 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: accent.withValues(alpha: 0.30)),
+          DragToMoveArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: accent.withValues(alpha: 0.30)),
+                    ),
+                    child: Icon(Icons.hub_rounded, color: accent, size: 20),
                   ),
-                  child: Icon(Icons.hub_rounded, color: accent, size: 20),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'OPL 联机工具',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          height: 1.2,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'OPL 联机工具',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'OpenP2P Launcher',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurface.withValues(alpha: 0.56),
+                        const SizedBox(height: 2),
+                        Text(
+                          'OpenP2P Launcher',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurface.withValues(alpha: 0.56),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
@@ -251,102 +253,91 @@ class _OplShellState extends State<OplShell> {
         children: [
           if (background) OplBackdrop(style),
           SafeArea(
-            child: Column(
-              children: [
-                if (isDesktop) const _DesktopTitleBar(),
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      wide ? 10 : 0,
-                      isDesktop ? 0 : (wide ? 10 : 0),
-                      wide ? 10 : 0,
-                      wide ? 10 : 0,
+            child: Padding(
+              padding: EdgeInsets.all(wide ? 10 : 0),
+              child: Row(
+                children: [
+                  // Floating Left Sidebar (WPF style, full height from top: 10 to bottom: 10)
+                  if (wide) ...[
+                    Container(
+                      width: 200,
+                      decoration: BoxDecoration(
+                        color: sidebarColor,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: borderColor, width: 1),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: buildSidebarContent(false),
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        // Floating Left Sidebar (WPF style)
-                        if (wide) ...[
-                          Container(
-                            width: 212,
-                            decoration: BoxDecoration(
-                              color: sidebarColor,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: borderColor, width: 1),
-                            ),
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: buildSidebarContent(false),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                        ],
+                    const SizedBox(width: 10),
+                  ],
 
-                        // Main Content + Bottom Action Dock
-                        Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: background
-                                  ? Colors.transparent
-                                  : Colors.transparent,
-                              borderRadius:
-                                  BorderRadius.circular(wide ? 10 : 0),
+                  // Main Content + Bottom Action Dock
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: isDesktop ? 26 : 0),
+                      child: Column(
+                        children: [
+                          if (!wide)
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: sidebarColor,
+                                border: Border(
+                                    bottom: BorderSide(color: borderColor)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const DrawerButton(),
+                                  Expanded(
+                                    child: Text(
+                                      'OPL 联机工具  ·  ${tabs[index].$1}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '获取帮助',
+                                    onPressed: () => openLink(context,
+                                        'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
+                                    icon: const Icon(Icons.lightbulb_outline,
+                                        size: 20),
+                                  ),
+                                ],
+                              ),
                             ),
-                            child: Column(
-                              children: [
-                                if (!wide)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 4),
-                                    decoration: BoxDecoration(
-                                      color: sidebarColor,
-                                      border: Border(
-                                          bottom:
-                                              BorderSide(color: borderColor)),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const DrawerButton(),
-                                        Expanded(
-                                          child: Text(
-                                            'OPL 联机工具  ·  ${tabs[index].$1}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w600),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: '获取帮助',
-                                          onPressed: () => openLink(context,
-                                              'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
-                                          icon: const Icon(
-                                              Icons.lightbulb_outline,
-                                              size: 20),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                Expanded(
-                                  child: MediaQuery.removePadding(
-                                    context: context,
-                                    removeTop: true,
-                                    removeBottom: true,
-                                    child: content,
-                                  ),
-                                ),
-                                _ServiceBar(showLeftStatus: !wide),
-                              ],
+                          Expanded(
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              removeBottom: true,
+                              child: content,
                             ),
                           ),
-                        ),
-                      ],
+                          _ServiceBar(showLeftStatus: !wide),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
+          // Floating transparent desktop title bar over top-right (matches WPF ExtendViewIntoTitleBar)
+          if (isDesktop)
+            Positioned(
+              top: 0,
+              left: wide ? 210 : 0,
+              right: 0,
+              height: 36,
+              child: const _DesktopTitleBar(),
+            ),
         ],
       ),
     );

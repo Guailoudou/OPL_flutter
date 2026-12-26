@@ -147,68 +147,267 @@ class _VirtualNetworkState extends State<VirtualNetwork> {
     final id = c.coreRunner.virtualId;
     final locked = c.coreRunning || c.coreRunner.busy || loading;
     final stats = traffic?.split(' ');
-    Widget panel(String name, List<Widget> children) => Card(
-        child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+
+    Widget cardHeader(IconData icon, String title, String subtitle) => Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 18, color: scheme.primary),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name, style: Theme.of(context).textTheme.titleMedium),
-                  for (final item in children) ...[
-                    const SizedBox(height: 12),
-                    item
-                  ]
-                ])));
-    return ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        children: [
-          if (loading) const LinearProgressIndicator(),
-          if (error != null)
-            Text(error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          panel('组网状态', [
-            if (id == null)
-              Text(c.coreRunning ? '请先停止普通隧道服务' : '尚未分配 IP')
-            else ...[
-              TextButton.icon(
-                  onPressed: () => copyText(context, '10.0.23.$id', 'IP'),
-                  icon: const Icon(Icons.copy_outlined),
-                  label: Text('10.0.23.$id  ·  复制 IP')),
-              Text(stats != null && stats.length == 3
-                  ? '接收 ${stats[1]} B   发送 ${stats[2]} B'
-                  : '正在建立虚拟网卡…'),
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text(subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurface.withValues(alpha: 0.60),
+                      )),
+                ],
+              ),
+            ),
+          ],
+        );
+
+    final hostCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            cardHeader(Icons.dns_outlined, '作为房主创建网络', '本机将自动分配虚拟 IP：10.0.23.1'),
+            const SizedBox(height: 16),
+            Text('通讯端口',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurface.withValues(alpha: 0.65))),
+            const SizedBox(height: 6),
+            TextField(
+              controller: hostPort,
+              enabled: !locked,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(fontFamily: 'monospace'),
+              decoration: const InputDecoration(hintText: '默认 25674'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '开启后将自动复制组网联机码，发送给其他成员即可在右侧加入同一虚拟局域网。',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: scheme.onSurface.withValues(alpha: 0.60),
+              ),
+            ),
+            if (wide) const Spacer() else const SizedBox(height: 16),
+            FilledButton(
+              onPressed: locked ? null : () => connect(true),
+              child: const Text('创建/开启网络'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final memberCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            cardHeader(
+                Icons.cable_outlined, '作为成员加入网络', '输入房主分享的联机码并分配独立 IP'),
+            const SizedBox(height: 16),
+            Text('本机虚拟 IP（末位 2–20，不可与其他成员重复）',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurface.withValues(alpha: 0.65))),
+            const SizedBox(height: 6),
+            TextField(
+              controller: member,
+              enabled: !locked,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(fontFamily: 'monospace'),
+              decoration: const InputDecoration(prefixText: '10.0.23.'),
+            ),
+            const SizedBox(height: 12),
+            Text('组网联机码',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurface.withValues(alpha: 0.65))),
+            const SizedBox(height: 6),
+            TextField(
+              controller: code,
+              enabled: !locked,
+              decoration: const InputDecoration(hintText: '粘贴房主发来的联机码'),
+            ),
+            if (wide) const Spacer() else const SizedBox(height: 16),
+            OutlinedButton(
+              onPressed: locked ? null : () => connect(false),
+              child: const Text('连接网络'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final statusText = id == null
+        ? (c.coreRunning ? '请先停止普通隧道服务' : '流量信息')
+        : (stats != null && stats.length == 3
+            ? '接收 ${stats[1]} B   发送 ${stats[2]} B'
+            : '正在建立虚拟网卡…');
+    final assignedIp = id == null ? '' : '10.0.23.$id';
+
+    final statusCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.black.withValues(alpha: 0.045),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: id != null ? Colors.green : Colors.grey,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  const Text('组网状态',
+                      style:
+                          TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+                ],
+              ),
+            ),
+            Text(
+              statusText,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 12.5,
+                color: scheme.onSurface.withValues(alpha: 0.68),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: dark
+                    ? Colors.black.withValues(alpha: 0.24)
+                    : Colors.black.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: dark
+                      ? Colors.white.withValues(alpha: 0.10)
+                      : Colors.black.withValues(alpha: 0.08),
+                ),
+              ),
+              child: Text(
+                assignedIp.isEmpty ? '尚未分配 IP' : assignedIp,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12.5,
+                  color: assignedIp.isEmpty
+                      ? scheme.onSurface.withValues(alpha: 0.45)
+                      : scheme.onSurface,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: assignedIp.isEmpty
+                  ? null
+                  : () => copyText(context, assignedIp, '虚拟 IP'),
+              icon: const Icon(Icons.copy_outlined, size: 14),
+              label: const Text('复制 IP'),
+            ),
+            if (id != null)
               OutlinedButton(
-                  onPressed: c.coreRunner.busy ? null : c.stopCore,
-                  child: Text(id == 1 ? '关闭网络' : '断开连接')),
-            ]
-          ]),
-          panel('作为房主创建网络', [
-            const Text('本机 IP 为 10.0.23.1，开启后自动复制组网联机码。'),
-            TextField(
-                controller: hostPort,
-                enabled: !locked,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '通讯端口')),
-            FilledButton(
-                onPressed: locked ? null : () => connect(true),
-                child: const Text('创建/开启网络'))
-          ]),
-          panel('作为成员加入网络', [
-            TextField(
-                controller: member,
-                enabled: !locked,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    labelText: '本机虚拟 IP（末位 2–20，不能重复）',
-                    prefixText: '10.0.23.')),
-            TextField(
-                controller: code,
-                enabled: !locked,
-                decoration: const InputDecoration(labelText: '组网联机码')),
-            FilledButton(
-                onPressed: locked ? null : () => connect(false),
-                child: const Text('连接网络'))
-          ]),
-        ]);
+                onPressed: c.coreRunner.busy ? null : c.stopCore,
+                child: Text(id == 1 ? '关闭网络' : '断开连接'),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Padding(
+        padding: EdgeInsets.fromLTRB(
+            wide ? 18 : 12, wide ? 6 : 12, wide ? 18 : 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('OpenP2P 虚拟组网',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 3),
+            Text(
+              '通过 WireGuard 虚拟网卡组建局域网，适用于局域网直连游戏',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: scheme.onSurface.withValues(alpha: 0.62),
+              ),
+            ),
+            if (loading) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: 6),
+              Text(error!, style: TextStyle(color: scheme.error, fontSize: 12.5)),
+            ],
+            const SizedBox(height: 14),
+            if (wide) ...[
+              SizedBox(
+                height: 290,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: hostCard),
+                    const SizedBox(width: 12),
+                    Expanded(child: memberCard),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              statusCard,
+            ] else
+              Expanded(
+                child: ListView(
+                  children: [
+                    hostCard,
+                    const SizedBox(height: 10),
+                    memberCard,
+                    const SizedBox(height: 10),
+                    statusCard,
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/platform_support.dart';
-import '../../state/app_controller.dart';
 import '../../state/log_store.dart';
 import '../../services/log_export_service.dart';
 
@@ -109,85 +108,138 @@ class _LogsPageState extends State<LogsPage> {
   @override
   Widget build(BuildContext context) {
     final logs = context.watch<LogStore>();
-    final controller = context.watch<AppController>();
+    final scheme = Theme.of(context).colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 680;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(PlatformSupport.isAndroid ? '运行日志' : '日志'),
-        actions: [
-          // 自动滚动开关
-          IconButton(
-            tooltip: _autoScroll ? '自动滚动已开启' : '自动滚动已关闭',
-            onPressed: () {
-              setState(() {
-                _autoScroll = !_autoScroll;
-              });
-              // 如果开启自动滚动，立即滚动到底部
-              if (_autoScroll && _scrollController.hasClients) {
-                _scrollController.animateTo(
-                  _scrollController.position.maxScrollExtent,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                );
-              }
-            },
-            icon: _autoScroll
-                ? const Icon(Icons.auto_fix_high)
-                : const Icon(Icons.auto_fix_off),
-          ),
-          if (PlatformSupport.isAndroid)
-            IconButton(
-                tooltip: '复制日志',
-                icon: const Icon(Icons.copy_outlined),
-                onPressed: logs.lines.isEmpty
-                    ? null
-                    : () async {
-                        await Clipboard.setData(ClipboardData(
-                            text: LogExportService.redact(
-                                logs.lines.join('\n'))));
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已复制日志')));
-                        }
-                      })
-          else ...[
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: '导出日志',
-              onPressed: PlatformSupport.isWeb ? null : _exportLogs,
-              icon: const Icon(Icons.download),
-            ),
-            IconButton(
-              tooltip: '清空',
-              onPressed: logs.clear,
-              icon: const Icon(Icons.delete_sweep),
-            ),
-            if (controller.coreRunning)
-              IconButton(
-                tooltip: '停止核心',
-                onPressed: controller.stopCore,
-                icon: const Icon(Icons.stop),
-              ),
-          ],
-        ],
-      ),
-      body: logs.lines.isEmpty
-          ? const Center(child: Text('暂无日志'))
-          : ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(12),
-              itemCount: logs.lines.length,
-              itemBuilder: (_, i) {
-                final line = logs.lines[i];
-                return SelectableText(
-                  line,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(fontFamily: 'monospace'),
-                );
+    final controls = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('自动滚动', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 4),
+            Switch(
+              value: _autoScroll,
+              onChanged: (v) {
+                setState(() => _autoScroll = v);
+                if (_autoScroll && _scrollController.hasClients) {
+                  _scrollController.animateTo(
+                    _scrollController.position.maxScrollExtent,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                  );
+                }
               },
             ),
+          ],
+        ),
+        OutlinedButton.icon(
+          onPressed: logs.lines.isEmpty
+              ? null
+              : () async {
+                  await Clipboard.setData(ClipboardData(
+                      text: LogExportService.redact(logs.lines.join('\n'))));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已复制日志')));
+                  }
+                },
+          icon: const Icon(Icons.copy_outlined, size: 15),
+          label: const Text('复制日志'),
+        ),
+        if (!PlatformSupport.isWeb)
+          OutlinedButton.icon(
+            onPressed: _exportLogs,
+            icon: const Icon(Icons.ios_share, size: 15),
+            label: const Text('导出日志'),
+          ),
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Padding(
+        padding: EdgeInsets.fromLTRB(
+            wide ? 18 : 12, wide ? 6 : 12, wide ? 18 : 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('运行日志',
+                            style: TextStyle(
+                                fontSize: 22, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 3),
+                        Text(
+                          '实时显示主程序、OpenP2P 与 EasyTier 的运行输出',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurface.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  controls,
+                ],
+              )
+            else ...[
+              const Text('运行日志',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(
+                '实时显示主程序、OpenP2P 与 EasyTier 的运行输出',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurface.withValues(alpha: 0.62),
+                ),
+              ),
+              const SizedBox(height: 8),
+              controls,
+            ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: logs.lines.isEmpty
+                      ? Center(
+                          child: Text(
+                            '暂无日志',
+                            style: TextStyle(
+                              color: scheme.onSurface.withValues(alpha: 0.50),
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          controller: _scrollController,
+                          itemCount: logs.lines.length,
+                          itemBuilder: (_, i) => SelectableText(
+                            logs.lines[i],
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12.5,
+                              height: 1.45,
+                              color: scheme.onSurface.withValues(alpha: 0.88),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -117,55 +117,138 @@ class _NoticesPageState extends State<NoticesPage> {
         final notices = controller.cachedNotices;
         final isLoading = !controller.noticesLoaded;
 
+        final scheme = Theme.of(context).colorScheme;
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final wide = MediaQuery.sizeOf(context).width >= 680;
+
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('公告'),
-            actions: [
-              IconButton(
-                tooltip: '刷新',
-                onPressed: () => _loadNotices(controller),
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
-          ),
-          body: isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : notices.isEmpty
-                  ? Center(
-                      child: Text(
-                          controller.noticeError ? '公告获取失败，请刷新重试' : '暂无公告'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: notices.length,
-                      itemBuilder: (_, i) {
-                        final notice = notices[i];
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  notice.title,
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  notice.content,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  notice.time,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
+          backgroundColor: Colors.transparent,
+          body: Padding(
+            padding: EdgeInsets.fromLTRB(
+                wide ? 18 : 12, wide ? 6 : 12, wide ? 18 : 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('公告',
+                              style: TextStyle(
+                                  fontSize: 22, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 3),
+                          Text(
+                            '版本动态、节点维护与重要通知',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: scheme.onSurface.withValues(alpha: 0.62),
                             ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => _loadNotices(controller),
+                      icon: const Icon(Icons.refresh, size: 15),
+                      label: const Text('刷新'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: isLoading
+                      ? const Center(child: CircularProgressIndicator())
+                      : notices.isEmpty
+                          ? Center(
+                              child: Text(
+                                controller.noticeError
+                                    ? '公告获取失败，请刷新重试'
+                                    : '暂无公告',
+                                style: TextStyle(
+                                  color:
+                                      scheme.onSurface.withValues(alpha: 0.56),
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: notices.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (_, i) {
+                                final notice = notices[i];
+                                return Card(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                notice.title,
+                                                style: const TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 9,
+                                                      vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: dark
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.06)
+                                                    : Colors.black.withValues(
+                                                        alpha: 0.045),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                notice.time,
+                                                style: TextStyle(
+                                                  fontFamily: 'monospace',
+                                                  fontSize: 11.5,
+                                                  color: scheme.onSurface
+                                                      .withValues(alpha: 0.65),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              vertical: 12),
+                                          child: Divider(height: 1),
+                                        ),
+                                        SelectableText(
+                                          notice.content,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            height: 1.6,
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.88),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );

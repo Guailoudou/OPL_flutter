@@ -467,7 +467,7 @@ class TunnelsPage extends StatelessWidget {
       backgroundColor: Colors.transparent,
       body: ReorderableListView.builder(
         padding: EdgeInsets.fromLTRB(
-            wide ? 22 : 12, wide ? 18 : 12, wide ? 22 : 12, 16),
+            wide ? 18 : 12, wide ? 6 : 12, wide ? 18 : 12, 12),
         buildDefaultDragHandles: false,
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -767,9 +767,8 @@ class _TunnelTile extends StatelessWidget {
           ),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
+            Expanded(
               child: Text(
                 tunnel.localLoopback,
                 maxLines: 1,
@@ -888,30 +887,43 @@ class _TunnelTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                // Status + Direct/Relay
+                // Status Pill + Direct/Relay (matching WPF StatusBadge)
                 SizedBox(
-                  width: 96,
+                  width: 108,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          StatusDot(color: dotColor),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              statusText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: problem != null
-                                    ? error
-                                    : scheme.onSurface.withValues(alpha: 0.78),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : Colors.black.withValues(alpha: 0.045),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            StatusDot(color: dotColor),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                statusText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: problem != null
+                                      ? error
+                                      : scheme.onSurface
+                                          .withValues(alpha: 0.85),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       if (modePill != null) ...[
                         const SizedBox(height: 4),
