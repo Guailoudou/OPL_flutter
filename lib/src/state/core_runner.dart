@@ -5,11 +5,13 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../core/android_core_service.dart';
+import '../core/fastp2p_support.dart';
 import '../core/ohos_core_service.dart';
 import '../core/config_models.dart';
 import '../core/config_store.dart';
 import '../core/platform_paths.dart';
 import '../core/platform_support.dart';
+import '../services/mc_slp_service.dart';
 import 'log_store.dart';
 import 'openp2p_status.dart';
 
@@ -18,39 +20,120 @@ class CoreRunner {
     required this.logs,
     required this.onCoreVersionChanged,
     this.onStateChanged,
+    this.onTelemetryConnected,
+    this.onTelemetryPeerOffline,
   });
 
   final LogStore logs;
   final void Function(String version) onCoreVersionChanged;
   final void Function()? onStateChanged;
+  final void Function(String connectMode, bool isTunnelEvent)? onTelemetryConnected;
+  final void Function()? onTelemetryPeerOffline;
   OpenP2pStatus status = OpenP2pStatus();
   bool _stopping = false;
   bool get busy => _androidStarting || _desktopStarting || _stopping;
   int _generation = 0;
   int? virtualId;
-  AppTunnel? _lanTunnel;
-  int _lastPort = 0;
+  bool _activeCoreIsFastP2p = false;
+  bool get activeCoreIsFastP2p => _activeCoreIsFastP2p;
+  List<AppTunnel> _activeTunnels = const [];
+  final Set<int> _connectedTcpPorts = <int>{};
+  final Map<int, McServerStatusResult> _mcStatuses = <int, McServerStatusResult>{};
+  late final McLanBroadcaster _mcLan = McLanBroadcaster(
+    onLog: logs.add,
+    onStatusChanged: (port, info) {
+      if (info == null) {
+        _mcStatuses.remove(port);
+      } else {
+        _mcStatuses[port] = info;
+      }
+      if (!_disposed) onStateChanged?.call();
+    },
+  );
+
+  McServerStatusResult? mcStatusFor(AppTunnel tunnel) {
+    if (tunnel.enabled != 1 || tunnel.protocol.toLowerCase() != 'tcp') return null;
+    if (!status.connected(tunnel)) return null;
+    return _mcStatuses[tunnel.srcPort];
+  }
+
+  void _syncConnectedTcpTunnels() {
+    for (final tunnel in _activeTunnels) {
+      if (tunnel.enabled != 1 || tunnel.protocol.toLowerCase() != 'tcp') continue;
+      final isConn = status.connected(tunnel);
+      if (isConn && _connectedTcpPorts.add(tunnel.srcPort)) {
+        final mode = status.connectMode(tunnel) ?? status.lastConnectMode ?? '';
+        onTelemetryConnected?.call(mode, true);
+        unawaited(_mcLan.registerTcpTunnel(
+          tunnel.srcPort,
+          tunnel.appName,
+          tunnel.dstPort,
+        ));
+      } else if (!isConn && _connectedTcpPorts.remove(tunnel.srcPort)) {
+        _mcLan.unregisterPort(tunnel.srcPort);
+      }
+    }
+  }
 
   void _output(String line) {
     if (_disposed) return;
     logs.add(line);
-    if (!status.update(line)) return;
-    final tunnel = _lanTunnel;
-    if (tunnel != null) {
-      final port = status.connected(tunnel) ? tunnel.srcPort : 0;
-      if (port != _lastPort) {
-        _lastPort = port;
-        unawaited(AndroidCoreService.announce(port).catchError((Object _) {
-          logs.add('局域网发现不可用');
-        }));
+    var changed = false;
+    if (_activeCoreIsFastP2p) {
+      final ev = FastP2pSupport.parseJsonLogLine(line, _activeTunnels);
+      if (ev != null) {
+        if (ev.onlineChanged == true) {
+          changed = status.markOnline() || changed;
+          onTelemetryConnected?.call('host', false);
+        } else if (ev.onlineChanged == false) {
+          changed = status.markOffline(ev.error) || changed;
+        }
+        if (ev.peerOffline != null) {
+          changed = status.markPeerOffline(ev.peerOffline) || changed;
+          onTelemetryPeerOffline?.call();
+        }
+        if (ev.tunnelConnectedKey != null) {
+          changed = status.markTunnelConnected(
+                ev.tunnelConnectedKey!,
+                mode: ev.connectMode,
+              ) ||
+              changed;
+          if (ev.connectMode != null) {
+            onTelemetryConnected?.call(ev.connectMode!, true);
+          }
+        } else if (ev.connectMode != null) {
+          status.lastConnectMode = ev.connectMode;
+          onTelemetryConnected?.call(ev.connectMode!, true);
+          changed = true;
+        }
+      }
+    } else {
+      final wasOnline = status.online;
+      changed = status.update(line);
+      if (!wasOnline && status.online) {
+        onTelemetryConnected?.call('host', false);
+      }
+      final lower = line.toLowerCase();
+      if (lower.contains('offline') &&
+          !lower.contains('p2pnetwork') &&
+          (lower.contains('peer offline') || lower.contains('checkdirecttunnel') || lower.contains('checkrelaytunnel'))) {
+        onTelemetryPeerOffline?.call();
+      }
+      if (lower.contains('buildrelaytunnel') && _connectedTcpPorts.isNotEmpty) {
+        onTelemetryConnected?.call('relay', true);
       }
     }
+    if (!changed) return;
+    _syncConnectedTcpTunnels();
     onStateChanged?.call();
   }
 
   Process? _process;
+  Process? _companionProcess;
   StreamSubscription<String>? _outSub;
   StreamSubscription<String>? _errSub;
+  StreamSubscription<String>? _companionOutSub;
+  StreamSubscription<String>? _companionErrSub;
   bool _desktopStarting = false;
   bool _androidRunning = false;
   bool _androidStarting = false;
@@ -102,7 +185,8 @@ class CoreRunner {
       _androidRunning = running;
       if (!running) {
         virtualId = null;
-        _lanTunnel = null;
+        _connectedTcpPorts.clear();
+        _mcLan.stop();
       }
       if (running) {
         final dir = await PlatformPaths.configDir();
@@ -128,18 +212,28 @@ class CoreRunner {
       _androidStarting ||
       _process != null;
 
-  Future<void> start(ConfigRoot config,
-      {String? wireguard, int? address}) async {
+  Future<void> start(
+    ConfigRoot config, {
+    String? wireguard,
+    int? address,
+    bool dualCoreHostCompat = false,
+  }) async {
     if (_disposed || busy || isRunning) return;
     _generation++;
     status = OpenP2pStatus();
+    _connectedTcpPorts.clear();
+    _mcStatuses.clear();
+    _mcLan.stop();
+    _activeTunnels = List<AppTunnel>.from(config.apps);
+    _activeCoreIsFastP2p =
+        config.network.serverHost.toLowerCase() == FastP2pSupport.serverHost;
+
     if (PlatformSupport.isAndroidLike) {
+      if (_activeCoreIsFastP2p) {
+        _activeCoreIsFastP2p = false;
+        throw UnsupportedError('当前移动端暂不支持 FastP2P 实验核心，请切换回 OpenP2P 节点。');
+      }
       virtualId = null;
-      final tcp = config.apps
-          .where((t) => t.enabled == 1 && t.protocol.toLowerCase() == 'tcp');
-      _lanTunnel =
-          PlatformSupport.isAndroid && tcp.length == 1 ? tcp.first : null;
-      _lastPort = 0;
       await _startMobileCore(config, wireguard, address);
       return;
     }
@@ -151,11 +245,101 @@ class CoreRunner {
     _desktopStarting = true;
     onStateChanged?.call();
     try {
-      await _startDesktopCore();
+      if (_activeCoreIsFastP2p) {
+        await _startDesktopFastP2pCore(config);
+      } else {
+        await _startDesktopCore();
+        final hasEnabledTunnels = config.apps.any((a) => a.enabled == 1);
+        if (dualCoreHostCompat && !hasEnabledTunnels && wireguard == null) {
+          unawaited(_startDesktopFastP2pCompanion(config));
+        }
+      }
     } finally {
       _desktopStarting = false;
       if (!_disposed) onStateChanged?.call();
     }
+  }
+
+  Future<void> _startDesktopFastP2pCore(ConfigRoot config) async {
+    final exe = await FastP2pSupport.executableFile();
+    if (!await exe.exists()) {
+      throw StateError('缺少 FastP2P 核心文件：${exe.path}（请先下载放入核心目录）');
+    }
+    final cfgPath = await FastP2pSupport.convertAndWriteConfig(config);
+    final workDir = (await PlatformPaths.configDir()).path;
+    final args = FastP2pSupport.buildRunArguments(cfgPath);
+    logs.add('[fastp2p] starting: ${exe.path} ${args.join(' ')}');
+
+    final process = await Process.start(exe.path, args, workingDirectory: workDir);
+    _process = process;
+    _outSub = process.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (identical(_process, process)) _output(line);
+    });
+    _errSub = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (identical(_process, process)) _output(line);
+    });
+    unawaited(process.exitCode.then((code) {
+      logs.add('[fastp2p] exited with code: $code');
+      if (identical(_process, process)) _cleanup();
+    }));
+  }
+
+  Future<void> _startDesktopFastP2pCompanion(ConfigRoot config) async {
+    try {
+      final exe = await FastP2pSupport.executableFile();
+      if (!await exe.exists()) {
+        logs.add('[双核兼容] 未检测到 FastP2P 核心（${exe.path}），跳过后台伴随监听');
+        return;
+      }
+      final cfgPath = await FastP2pSupport.convertAndWriteConfig(config, hostOnly: true);
+      final workDir = (await PlatformPaths.configDir()).path;
+      final args = FastP2pSupport.buildRunArguments(cfgPath);
+      final proc = await Process.start(exe.path, args, workingDirectory: workDir);
+      _companionProcess = proc;
+      logs.add('[双核兼容] 已在后台启动 FastP2P 房主伴随监听（共享本机 UID）');
+      _companionOutSub = proc.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen((line) {
+        if (line.toLowerCase().contains('gateway authenticated')) {
+          logs.add('[双核兼容] FastP2P 房主监听已上线，切换至 FastP2P 的好友可直接连入');
+        }
+      });
+      _companionErrSub = proc.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen((_) {});
+      unawaited(proc.exitCode.then((_) {
+        if (identical(_companionProcess, proc)) {
+          _companionProcess = null;
+        }
+      }));
+    } catch (e) {
+      logs.add('[双核兼容] 启动 FastP2P 伴随监听失败：$e');
+    }
+  }
+
+  Future<void> _stopCompanionProcess() async {
+    final comp = _companionProcess;
+    _companionProcess = null;
+    unawaited(_companionOutSub?.cancel());
+    unawaited(_companionErrSub?.cancel());
+    _companionOutSub = null;
+    _companionErrSub = null;
+    if (comp == null) return;
+    try {
+      if (PlatformSupport.isWindows) {
+        await Process.run('taskkill', ['/F', '/T', '/PID', '${comp.pid}']);
+      } else {
+        comp.kill(ProcessSignal.sigterm);
+      }
+    } catch (_) {}
   }
 
   Future<void> _startDesktopCore() async {
@@ -270,7 +454,8 @@ class CoreRunner {
           }
         }
         virtualId = null;
-        _lanTunnel = null;
+        _connectedTcpPorts.clear();
+        _mcLan.stop();
         _androidRunning = false;
         await _stopAndroidLogReader();
         status = OpenP2pStatus();
@@ -280,6 +465,9 @@ class CoreRunner {
       }
       return;
     }
+    await _stopCompanionProcess();
+    _mcLan.stop();
+    _connectedTcpPorts.clear();
     final process = _process;
     if (process == null) return;
     if (PlatformSupport.isWindows) {
@@ -301,6 +489,11 @@ class CoreRunner {
   }
 
   void _cleanup() {
+    unawaited(_stopCompanionProcess());
+    _mcLan.stop();
+    _connectedTcpPorts.clear();
+    _mcStatuses.clear();
+    _activeCoreIsFastP2p = false;
     status = OpenP2pStatus();
     _process = null;
     unawaited(_outSub?.cancel());
@@ -405,6 +598,8 @@ class CoreRunner {
     _androidLogTimer?.cancel();
     _androidLogTimer = null;
     _androidLogFile = null;
+    _mcLan.stop();
+    unawaited(_stopCompanionProcess());
     unawaited(_outSub?.cancel());
     unawaited(_errSub?.cancel());
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/android_core_service.dart';
+import '../../core/fastp2p_support.dart';
 import '../../core/remote_json.dart';
 import '../../core/settings_models.dart';
 import '../../services/log_export_service.dart';
@@ -9,6 +10,7 @@ import '../../services/update_service.dart';
 import '../../state/app_controller.dart';
 import '../../widgets/update_tile.dart';
 import 'network_page.dart';
+import 'server_status_page.dart';
 import 'opl_shell.dart' show openLink;
 
 class OplSettings extends StatelessWidget {
@@ -92,6 +94,14 @@ class OplSettings extends StatelessWidget {
                       title: const Text('停止服务时清理日志缓存'),
                       value: s.clearLogs,
                       onChanged: (v) => save(s.copyWith(clearLogs: v))),
+                  if (FastP2pSupport.isSupportedPlatform)
+                    SwitchListTile(
+                        title: const Text('房主双核兼容模式'),
+                        subtitle: const Text(
+                            '纯房主（0 启用隧道）使用 OpenP2P 时，后台同时挂载 FastP2P 监听，允许切换至 FastP2P 的好友直连本机'),
+                        value: s.dualCoreHostCompat,
+                        onChanged: (v) =>
+                            save(s.copyWith(dualCoreHostCompat: v))),
                 ]),
                 section('连接节点', [
                   ListTile(
@@ -300,6 +310,17 @@ class OplSettings extends StatelessWidget {
                           await AndroidCoreService.clearBackground();
                         }
                       }),
+                ]),
+                section('工具箱', [
+                  ListTile(
+                      leading: const Icon(Icons.dns_outlined),
+                      title: const Text('服务器状态查询'),
+                      subtitle: const Text('输入 IP 和端口，检测延迟与 Minecraft 在线人数'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                              builder: (_) => const ServerStatusPage()))),
                 ]),
                 section('鸣谢与赞助', [
                   const _Sponsors(),

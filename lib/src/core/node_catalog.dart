@@ -1,14 +1,37 @@
 import 'dart:convert';
 
 import 'config_models.dart';
+import 'fastp2p_support.dart';
 
 class OpenP2pNode {
-  const OpenP2pNode._(this.name, this.host, this.token, this.isDefault);
+  const OpenP2pNode._(
+    this.id,
+    this.name,
+    this.host,
+    this.token,
+    this.core,
+    this.isDefault,
+  );
 
+  factory OpenP2pNode.custom({
+    required String id,
+    required String name,
+    required String host,
+    required BigInt token,
+    required String core,
+    bool isDefault = false,
+  }) {
+    return OpenP2pNode._(id, name, host, token, core, isDefault);
+  }
+
+  final String id;
   final String name;
   final String host;
   final BigInt token;
+  final String core;
   final bool isDefault;
+
+  bool get usesFastP2pCore => core == 'fastp2p';
 
   bool matches(NetworkConfig config) =>
       config.serverHost.toLowerCase() == host.toLowerCase() &&
@@ -41,8 +64,10 @@ class OpenP2pNode {
           !ids.add(node['id'])) {
         throw const FormatException('节点 ID 无效');
       }
-      // Android bundles only the current OpenP2P core.
-      if (node['core'] != 'current') continue;
+      final core = (node['core'] ?? '').toString();
+      if (core != 'current' && !(core == 'fastp2p' && FastP2pSupport.isSupportedPlatform)) {
+        continue;
+      }
       final name = node['name'];
       final host = node['host'];
       final digits = node['token'];
@@ -59,11 +84,21 @@ class OpenP2pNode {
       if (token <= BigInt.zero || token >= (BigInt.one << 64)) {
         throw const FormatException('节点 Token 无效');
       }
-      result.add(
-          OpenP2pNode._(name.trim(), host, token, node['id'] == defaultId));
+      result.add(OpenP2pNode._(
+        node['id'] as String,
+        name.trim(),
+        host,
+        token,
+        core,
+        node['id'] == defaultId,
+      ));
     }
     if (ids.isEmpty ? (defaultId ?? '') != '' : !ids.contains(defaultId)) {
       throw const FormatException('默认节点无效');
+    }
+    if (FastP2pSupport.isSupportedPlatform &&
+        !result.any((n) => n.usesFastP2pCore)) {
+      result.add(FastP2pSupport.createExperimentalNode());
     }
     return result;
   }

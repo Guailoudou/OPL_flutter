@@ -9,6 +9,7 @@ import '../../core/platform_support.dart';
 import '../../core/sponsor_models.dart';
 import '../../core/sponsor_service.dart';
 import '../../state/app_controller.dart';
+import 'server_status_page.dart';
 
 class MePage extends StatelessWidget {
   const MePage({super.key});
@@ -139,6 +140,22 @@ class MePage extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: const Text('工具箱 · 服务器状态查询'),
+              subtitle: const Text('输入 IP 和端口，查询延迟与 Minecraft 服务端状态'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (context) => const ServerStatusPage()),
+                );
+              },
             ),
           ),
           const SizedBox(height: 12),

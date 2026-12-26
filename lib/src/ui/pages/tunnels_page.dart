@@ -6,6 +6,7 @@ import '../../core/config_models.dart';
 import '../../core/connection_code.dart';
 import '../../core/platform_paths.dart';
 import '../../core/platform_support.dart';
+import '../../services/mc_slp_service.dart';
 import '../../state/app_controller.dart';
 import '../../core/uid.dart';
 import '../widgets/status_dot.dart';
@@ -69,6 +70,8 @@ class TunnelsPage extends StatelessWidget {
         tunnel: tunnel,
         status: status,
         problem: active ? runtime.problem(tunnel) : null,
+        connectMode: active ? runtime.connectMode(tunnel) : null,
+        mcStatus: active ? controller.coreRunner.mcStatusFor(tunnel) : null,
         canMoveUp: i > 0,
         canMoveDown: i + 1 < cfg.apps.length,
         onToggle: (v) async {
@@ -566,6 +569,8 @@ class _TunnelTile extends StatelessWidget {
     required this.tunnel,
     required this.status,
     required this.problem,
+    this.connectMode,
+    this.mcStatus,
     required this.canMoveUp,
     required this.canMoveDown,
     required this.onToggle,
@@ -574,6 +579,8 @@ class _TunnelTile extends StatelessWidget {
 
   final int index;
   final String? problem;
+  final String? connectMode;
+  final McServerStatusResult? mcStatus;
   final bool canMoveUp, canMoveDown;
   final AppTunnel tunnel;
   final _TunnelStatus status;
@@ -659,8 +666,61 @@ class _TunnelTile extends StatelessWidget {
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                  '${tunnel.protocol.toUpperCase()}  ·  ${tunnel.peerNode}:${tunnel.dstPort}'),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                      '${tunnel.protocol.toUpperCase()}  ·  ${tunnel.peerNode}:${tunnel.dstPort}'),
+                                  if (mcStatus?.playersBadge != null)
+                                    Tooltip(
+                                      message:
+                                          'Minecraft ${mcStatus!.versionName} · 在线 ${mcStatus!.playersBadge} · 延迟 ${mcStatus!.latencyMs} ms',
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: Colors.green
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          mcStatus!.playersBadge!,
+                                          style: const TextStyle(
+                                            color: Colors.green,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (connectMode == 'direct' ||
+                                      connectMode == 'relay')
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: (connectMode == 'direct'
+                                                ? Colors.green
+                                                : Colors.orange)
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        connectMode == 'direct' ? '直连' : '中继',
+                                        style: TextStyle(
+                                          color: connectMode == 'direct'
+                                              ? Colors.green
+                                              : Colors.orange,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                               if (problem != null)
                                 Text(problem!, style: TextStyle(color: error))
                               else

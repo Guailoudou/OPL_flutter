@@ -19,6 +19,7 @@ import '../core/easytier_service.dart';
 import '../app/navigation.dart';
 import '../utils/logger.dart';
 import '../services/autostart_service.dart';
+import '../services/telemetry_service.dart';
 import '../services/update_service.dart';
 import 'core_runner.dart';
 import 'log_store.dart';
@@ -27,10 +28,14 @@ class AppController extends ChangeNotifier {
   final _store = ConfigStore();
   final _settingsStore = SettingsStore();
   final LogStore _logs;
+  final TelemetryService telemetry = TelemetryService();
   late final CoreRunner coreRunner = CoreRunner(
     logs: logs,
     onCoreVersionChanged: _updateCoreVersion,
     onStateChanged: notifyListeners,
+    onTelemetryConnected: (mode, isTunnel) =>
+        telemetry.markRunSucceeded(connectMode: mode, isTunnelEvent: isTunnel),
+    onTelemetryPeerOffline: () => telemetry.markRunPeerOffline(),
   );
   final UpdateService updateService;
   final autoStartService = AutoStartService();
@@ -47,6 +52,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _logs.onNewLine = null;
+    telemetry.dispose();
     coreRunner.dispose();
     easyTierService.dispose();
     updateService.dispose();
@@ -141,6 +147,12 @@ class AppController extends ChangeNotifier {
     // 网络任务不应让应用一直停留在启动页。本地初始化完成后，
     // 先渲染主界面，再让更新检查和公告预加载在后台继续执行。
     if (initialized) {
+      telemetry.startPresence(
+        uidProvider: () => config?.network.node ?? '',
+        nodeProvider: () => config?.network.serverHost ?? '',
+        versionProvider: () =>
+            updateService.getInstalledVersion(UpdateComponent.app) ?? '0.1.0',
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_disposed) return;
         if (PlatformSupport.isAndroid) {
@@ -401,11 +413,23 @@ class AppController extends ChangeNotifier {
       _coreLoggedIn = false;
     }
     _logs.add('[core] starting new session');
-    await coreRunner.start(current);
+    final isFastP2p = current.network.serverHost.toLowerCase() == 'fastp2p.top';
+    final hasTunnels = current.apps.any((a) => a.enabled == 1);
+    telemetry.beginConnectionRun(
+      nodeId: isFastP2p ? 'fastp2p' : current.network.serverHost,
+      nodeName: isFastP2p ? 'FastP2P 实验节点' : current.network.serverHost,
+      core: isFastP2p ? 'fastp2p' : 'openp2p',
+      hasTunnels: hasTunnels,
+    );
+    await coreRunner.start(
+      current,
+      dualCoreHostCompat: settings.dualCoreHostCompat,
+    );
     notifyListeners();
   }
 
   Future<void> stopCore() async {
+    telemetry.endConnectionRun(isManualStop: true);
     await coreRunner.stop();
     // Reset login status
     if (_coreLoggedIn) {

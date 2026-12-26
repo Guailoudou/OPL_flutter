@@ -8,6 +8,8 @@ class OpenP2pStatus {
   final _listening = <String>{};
   final _offline = <String>{};
   final _errors = <String, String>{};
+  final _connectModes = <String, String>{};
+  String? lastConnectMode;
   static final _listen = RegExp(r'listen\s+on\s+port\s+(tcp|udp):(\d+)\b');
   static final _change = RegExp(r'\b(start|end)\b');
   static final _conflict =
@@ -26,9 +28,61 @@ class OpenP2pStatus {
   String _key(AppTunnel t) => '${t.protocol.toLowerCase()}:${t.srcPort}';
   bool connected(AppTunnel t) =>
       t.enabled == 1 && _listening.contains(_key(t)) && problem(t) == null;
+  String? connectMode(AppTunnel t) =>
+      connected(t) ? _connectModes[_key(t)] : null;
   String? problem(AppTunnel t) =>
       _errors[_key(t)] ??
       (_offline.contains(t.peerNode.toLowerCase()) ? _unknownPeer : null);
+
+  bool markOnline() {
+    if (online && error == null) return false;
+    online = true;
+    error = null;
+    return true;
+  }
+
+  bool markOffline(String? reason) {
+    online = false;
+    _listening.clear();
+    _errors.clear();
+    _offline.clear();
+    _connectModes.clear();
+    error = reason;
+    return true;
+  }
+
+  bool markTunnelConnected(String key, {String? mode}) {
+    final added = _listening.add(key);
+    _errors.remove(key);
+    if (error == _unknownPeer) error = null;
+    var modeChanged = false;
+    if (mode != null && mode.isNotEmpty) {
+      if (_connectModes[key] != mode) {
+        _connectModes[key] = mode;
+        modeChanged = true;
+      }
+      lastConnectMode = mode;
+    }
+    return added || modeChanged;
+  }
+
+  bool markTunnelDisconnected(String key) {
+    final removed = _listening.remove(key);
+    _connectModes.remove(key);
+    _errors[key] = '连接已断开，等待自动重连';
+    return removed || true;
+  }
+
+  bool markPeerOffline(String? peer) {
+    if (peer != null && peer.isNotEmpty && peer != 'peer') {
+      return _offline.add(peer.toLowerCase());
+    }
+    if (error != _unknownPeer) {
+      error = _unknownPeer;
+      return true;
+    }
+    return false;
+  }
 
   static String? _portKey(RegExpMatch? match) {
     if (match == null) return null;
@@ -85,10 +139,14 @@ class OpenP2pStatus {
       if (event == 'start') {
         _listening.add(key);
         _errors.remove(key);
+        if (lastConnectMode != null && lastConnectMode!.isNotEmpty) {
+          _connectModes[key] = lastConnectMode!;
+        }
         if (error == _unknownPeer) error = null;
         changed = true;
       } else if (event == 'end') {
         _listening.remove(key);
+        _connectModes.remove(key);
         _errors[key] = '连接已断开，等待自动重连';
         changed = true;
       }
@@ -118,6 +176,13 @@ class OpenP2pStatus {
     if (text.contains('retryapp') ||
         text.contains('builddirecttunnel') ||
         text.contains('buildrelaytunnel')) {
+      if (text.contains('builddirecttunnel')) {
+        lastConnectMode = 'direct';
+        changed = true;
+      } else if (text.contains('buildrelaytunnel')) {
+        lastConnectMode = 'relay';
+        changed = true;
+      }
       final m = _peerOn.firstMatch(text);
       if (m != null) {
         _offline.remove(m[1] ?? m[2] ?? m[3]);

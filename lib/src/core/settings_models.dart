@@ -24,6 +24,7 @@ class AppSettings {
     this.imageOpacity = 60,
     this.wallpaper = '',
     this.accent = 0xff0078d4,
+    this.dualCoreHostCompat = false,
   });
 
   final AppThemeMode themeMode;
@@ -46,6 +47,7 @@ class AppSettings {
   final int imageOpacity;
   final String wallpaper;
   final int accent;
+  final bool dualCoreHostCompat;
 
   factory AppSettings.defaults() {
     return const AppSettings(
@@ -84,6 +86,7 @@ class AppSettings {
     int? imageOpacity,
     String? wallpaper,
     int? accent,
+    bool? dualCoreHostCompat,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -106,6 +109,7 @@ class AppSettings {
       imageOpacity: imageOpacity ?? this.imageOpacity,
       wallpaper: wallpaper ?? this.wallpaper,
       accent: accent ?? this.accent,
+      dualCoreHostCompat: dualCoreHostCompat ?? this.dualCoreHostCompat,
     );
   }
 
@@ -154,6 +158,7 @@ class AppSettings {
       imageOpacity: (json['imageOpacity'] as int? ?? 60).clamp(0, 100),
       wallpaper: json['wallpaper'] as String? ?? '',
       accent: ((json['accent'] as int? ?? 0xff0078d4) & 0xffffff) | 0xff000000,
+      dualCoreHostCompat: json['dualCoreHostCompat'] as bool? ?? false,
     );
   }
 
@@ -178,5 +183,6 @@ class AppSettings {
         'imageOpacity': imageOpacity,
         'wallpaper': wallpaper,
         'accent': accent,
+        'dualCoreHostCompat': dualCoreHostCompat,
       };
 }
