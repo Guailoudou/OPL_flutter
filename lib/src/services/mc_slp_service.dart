@@ -67,6 +67,13 @@ class McSlpService {
     Duration timeout = const Duration(milliseconds: 4500),
   }) async {
     final cleanHost = host.trim();
+    if (PlatformSupport.isWeb) {
+      return McServerStatusResult(
+        host: cleanHost,
+        port: port,
+        errorMessage: 'Web 端不支持直接 TCP 端口探测，请在桌面端或移动端使用。',
+      );
+    }
     if (cleanHost.isEmpty || port < 1 || port > 65535) {
       return McServerStatusResult(
         host: cleanHost,
