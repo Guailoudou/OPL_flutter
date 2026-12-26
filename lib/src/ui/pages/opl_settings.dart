@@ -7,6 +7,7 @@ import '../../core/remote_json.dart';
 import '../../core/settings_models.dart';
 import '../../services/log_export_service.dart';
 import '../../services/update_service.dart';
+import '../../services/wallpaper_picker_service.dart';
 import '../../state/app_controller.dart';
 import '../../widgets/update_tile.dart';
 import 'network_page.dart';
@@ -201,15 +202,14 @@ class OplSettings extends StatelessWidget {
                         onPressed: () async {
                           try {
                             final path =
-                                await AndroidCoreService.chooseBackground();
+                                await WallpaperPickerService.pickWallpaper();
                             if (path != null) {
                               await save(c.settings.copyWith(wallpaper: path));
                             }
-                          } catch (_) {
+                          } catch (e) {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text('无法读取图片，请选择其他图片')));
+                                  SnackBar(content: Text('无法读取图片：$e')));
                             }
                           }
                         }),
@@ -219,7 +219,7 @@ class OplSettings extends StatelessWidget {
                             : () async {
                                 await save(s.copyWith(wallpaper: ''));
                                 if (c.settings.wallpaper.isEmpty) {
-                                  await AndroidCoreService.clearBackground();
+                                  await WallpaperPickerService.clearWallpaper();
                                 }
                               },
                         child: const Text('清除背景'))

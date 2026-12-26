@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../core/android_core_service.dart';
 import '../../core/connection_code.dart';
+import '../../core/platform_support.dart';
 import '../../services/external_link_service.dart';
 import '../../services/update_service.dart';
 import '../../state/app_controller.dart';
@@ -227,7 +229,17 @@ class _OplShellState extends State<OplShell> {
       child: tabs[index].$3,
     );
 
+    final isDesktop = PlatformSupport.isWindows ||
+        PlatformSupport.isLinux ||
+        PlatformSupport.isMacOS;
+    final sidebarAlpha = background
+        ? (style.tabOpacity.clamp(15, 95) / 100.0)
+        : (dark ? 0.55 : 0.88);
+    final sidebarColor = (dark ? const Color(0xff1b1e25) : Colors.white)
+        .withValues(alpha: sidebarAlpha);
+
     return Scaffold(
+      backgroundColor: scheme.surface,
       drawer: wide
           ? null
           : Drawer(
@@ -239,99 +251,238 @@ class _OplShellState extends State<OplShell> {
         children: [
           if (background) OplBackdrop(style),
           SafeArea(
-            child: Padding(
-              padding: EdgeInsets.all(wide ? 10 : 0),
-              child: Row(
-                children: [
-                  // Floating Left Sidebar (WPF style)
-                  if (wide) ...[
-                    Container(
-                      width: 212,
-                      decoration: BoxDecoration(
-                        color: scheme.surface.withValues(
-                          alpha: background ? style.tabOpacity / 100 : 0.96,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: borderColor, width: 1),
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: buildSidebarContent(false),
-                      ),
+            child: Column(
+              children: [
+                if (isDesktop) const _DesktopTitleBar(),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      wide ? 10 : 0,
+                      isDesktop ? 0 : (wide ? 10 : 0),
+                      wide ? 10 : 0,
+                      wide ? 10 : 0,
                     ),
-                    const SizedBox(width: 10),
-                  ],
-
-                  // Main Content + Bottom Action Dock
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: scheme.surface.withValues(
-                          alpha:
-                              background ? style.contentOpacity / 100 : 1.0,
-                        ),
-                        borderRadius:
-                            BorderRadius.circular(wide ? 10 : 0),
-                        border: wide
-                            ? Border.all(color: borderColor, width: 1)
-                            : null,
-                      ),
-                      child: Column(
-                        children: [
-                          if (!wide)
-                            Container(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              decoration: BoxDecoration(
-                                color: scheme.surface.withValues(
-                                  alpha:
-                                      background ? style.tabOpacity / 100 : 1,
-                                ),
-                                border: Border(
-                                    bottom: BorderSide(color: borderColor)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const DrawerButton(),
-                                  Expanded(
-                                    child: Text(
-                                      'OPL 联机工具  ·  ${tabs[index].$1}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '获取帮助',
-                                    onPressed: () => openLink(context,
-                                        'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
-                                    icon: const Icon(Icons.lightbulb_outline,
-                                        size: 20),
-                                  ),
-                                ],
-                              ),
+                    child: Row(
+                      children: [
+                        // Floating Left Sidebar (WPF style)
+                        if (wide) ...[
+                          Container(
+                            width: 212,
+                            decoration: BoxDecoration(
+                              color: sidebarColor,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: borderColor, width: 1),
                             ),
-                          Expanded(
-                            child: MediaQuery.removePadding(
-                              context: context,
-                              removeTop: true,
-                              removeBottom: true,
-                              child: content,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: buildSidebarContent(false),
                             ),
                           ),
-                          const Divider(height: 1),
-                          _ServiceBar(showLeftStatus: !wide),
+                          const SizedBox(width: 10),
                         ],
-                      ),
+
+                        // Main Content + Bottom Action Dock
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: background
+                                  ? Colors.transparent
+                                  : Colors.transparent,
+                              borderRadius:
+                                  BorderRadius.circular(wide ? 10 : 0),
+                            ),
+                            child: Column(
+                              children: [
+                                if (!wide)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4),
+                                    decoration: BoxDecoration(
+                                      color: sidebarColor,
+                                      border: Border(
+                                          bottom:
+                                              BorderSide(color: borderColor)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const DrawerButton(),
+                                        Expanded(
+                                          child: Text(
+                                            'OPL 联机工具  ·  ${tabs[index].$1}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: '获取帮助',
+                                          onPressed: () => openLink(context,
+                                              'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
+                                          icon: const Icon(
+                                              Icons.lightbulb_outline,
+                                              size: 20),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: MediaQuery.removePadding(
+                                    context: context,
+                                    removeTop: true,
+                                    removeBottom: true,
+                                    child: content,
+                                  ),
+                                ),
+                                _ServiceBar(showLeftStatus: !wide),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DesktopTitleBar extends StatefulWidget {
+  const _DesktopTitleBar();
+
+  @override
+  State<_DesktopTitleBar> createState() => _DesktopTitleBarState();
+}
+
+class _DesktopTitleBarState extends State<_DesktopTitleBar> {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncMaximized();
+  }
+
+  Future<void> _syncMaximized() async {
+    final max = await windowManager.isMaximized();
+    if (mounted && max != _maximized) {
+      setState(() => _maximized = max);
+    }
+  }
+
+  Future<void> _toggleMaximize() async {
+    if (await windowManager.isMaximized()) {
+      await windowManager.unmaximize();
+    } else {
+      await windowManager.maximize();
+    }
+    await _syncMaximized();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.85);
+    return SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onDoubleTap: _toggleMaximize,
+              child: const DragToMoveArea(child: SizedBox.expand()),
+            ),
+          ),
+          _WindowCaptionBtn(
+            tooltip: '最小化',
+            icon: Icons.remove,
+            iconColor: iconColor,
+            onPressed: () => windowManager.minimize(),
+          ),
+          _WindowCaptionBtn(
+            tooltip: _maximized ? '还原' : '最大化',
+            icon: _maximized ? Icons.filter_none : Icons.crop_square,
+            iconSize: _maximized ? 13 : 14,
+            iconColor: iconColor,
+            onPressed: _toggleMaximize,
+          ),
+          _WindowCaptionBtn(
+            tooltip: '关闭',
+            icon: Icons.close,
+            iconColor: iconColor,
+            hoverBackground: const Color(0xFFE81123),
+            hoverIconColor: Colors.white,
+            onPressed: () => windowManager.close(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WindowCaptionBtn extends StatefulWidget {
+  const _WindowCaptionBtn({
+    required this.tooltip,
+    required this.icon,
+    required this.iconColor,
+    required this.onPressed,
+    this.iconSize = 15,
+    this.hoverBackground,
+    this.hoverIconColor,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final double iconSize;
+  final Color iconColor;
+  final Color? hoverBackground;
+  final Color? hoverIconColor;
+  final VoidCallback onPressed;
+
+  @override
+  State<_WindowCaptionBtn> createState() => _WindowCaptionBtnState();
+}
+
+class _WindowCaptionBtnState extends State<_WindowCaptionBtn> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final defaultHover = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.08);
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: Container(
+            width: 44,
+            height: 32,
+            alignment: Alignment.center,
+            color: _hovered
+                ? (widget.hoverBackground ?? defaultHover)
+                : Colors.transparent,
+            child: Icon(
+              widget.icon,
+              size: widget.iconSize,
+              color: _hovered
+                  ? (widget.hoverIconColor ?? widget.iconColor)
+                  : widget.iconColor,
+            ),
+          ),
+        ),
       ),
     );
   }

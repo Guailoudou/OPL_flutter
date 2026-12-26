@@ -36,11 +36,13 @@ void main() async {
 
   if (isDesktop) {
     const windowOptions = WindowOptions(
-      size: Size(1024, 650),
+      size: Size(1060, 680),
+      minimumSize: Size(720, 520),
       center: true,
       backgroundColor: Colors.transparent,
       skipTaskbar: false,
-      titleBarStyle: TitleBarStyle.normal,
+      titleBarStyle: TitleBarStyle.hidden,
+      windowButtonVisibility: false,
     );
 
     windowManager.waitUntilReadyToShow(windowOptions, () async {

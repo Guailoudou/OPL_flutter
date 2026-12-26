@@ -14,16 +14,19 @@ ThemeData oplTheme(AppSettings settings, Brightness brightness) {
   final onAccent = accent.computeLuminance() > 0.36 ? Colors.black : Colors.white;
 
   final baseSurface = dark ? const Color(0xff1c1e22) : const Color(0xfff3f4f6);
-  final cardSolid = dark ? const Color(0xff252830) : const Color(0xffffffff);
+  final cardSolid = dark ? const Color(0xff1e2128) : const Color(0xffffffff);
+  final contentAlpha = (settings.contentOpacity.clamp(15, 95) / 100.0);
   final cardColor = hasWallpaper
-      ? cardSolid.withValues(alpha: dark ? 0.72 : 0.80)
-      : cardSolid;
+      ? cardSolid.withValues(alpha: contentAlpha)
+      : (dark
+          ? Colors.white.withValues(alpha: 0.045)
+          : Colors.white.withValues(alpha: 0.86));
   final borderColor = dark
-      ? Colors.white.withValues(alpha: hasWallpaper ? 0.12 : 0.08)
+      ? Colors.white.withValues(alpha: hasWallpaper ? 0.14 : 0.08)
       : Colors.black.withValues(alpha: hasWallpaper ? 0.10 : 0.07);
   final inputFill = dark
-      ? Colors.white.withValues(alpha: 0.05)
-      : Colors.black.withValues(alpha: 0.035);
+      ? Colors.black.withValues(alpha: hasWallpaper ? 0.30 : 0.22)
+      : Colors.black.withValues(alpha: 0.04);
 
   final scheme = ColorScheme.fromSeed(
     seedColor: accent,
@@ -42,7 +45,7 @@ ThemeData oplTheme(AppSettings settings, Brightness brightness) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: baseSurface,
+    scaffoldBackgroundColor: Colors.transparent,
     dividerColor: borderColor,
     fontFamilyFallback: const ['Microsoft YaHei UI', 'Segoe UI', 'PingFang SC'],
     appBarTheme: AppBarThemeData(
