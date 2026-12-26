@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'android_core_service.dart';
 import 'platform_paths.dart';
 import '../utils/logger.dart';
 
@@ -53,6 +54,8 @@ class NetworkNode {
 
 class EasyTierService {
   Process? _process;
+  bool _androidRunning = false;
+  Timer? _discoveryTimer;
   NetworkRole _role = NetworkRole.none;
   String? _networkName;
   String? _localIp;
@@ -68,15 +71,30 @@ class EasyTierService {
   String? get localIp => _localIp;
   List<NetworkNode> get nodes => List.unmodifiable(_nodes);
   Stream<List<NetworkNode>> get nodesStream => _nodesController.stream;
-  bool get isRunning => _process != null;
+  bool get isRunning => _process != null || _androidRunning;
   bool get isHost => _role == NetworkRole.host;
 
   Future<void> createNetwork({
     required String nodeServer,
     required String networkName,
   }) async {
-    if (_process != null) {
+    if (isRunning) {
       throw Exception('EasyTier is already running');
+    }
+
+    if (PlatformSupport.isAndroid) {
+      final ok = await AndroidCoreService.startEasyTier(
+        networkName: networkName,
+        peers: nodeServer,
+        isHost: true,
+      );
+      if (!ok) throw StateError('未能启动 Android EasyTier VPN 服务');
+      _androidRunning = true;
+      _role = NetworkRole.host;
+      _networkName = networkName;
+      _localIp = null;
+      _startNodeDiscovery();
+      return;
     }
 
     try {
@@ -111,8 +129,23 @@ class EasyTierService {
     required String nodeServer,
     required String networkName,
   }) async {
-    if (_process != null) {
+    if (isRunning) {
       throw Exception('EasyTier is already running');
+    }
+
+    if (PlatformSupport.isAndroid) {
+      final ok = await AndroidCoreService.startEasyTier(
+        networkName: networkName,
+        peers: nodeServer,
+        isHost: false,
+      );
+      if (!ok) throw StateError('未能启动 Android EasyTier VPN 服务');
+      _androidRunning = true;
+      _role = NetworkRole.client;
+      _networkName = networkName;
+      _localIp = null;
+      _startNodeDiscovery();
+      return;
     }
 
     try {
@@ -143,6 +176,21 @@ class EasyTierService {
   }
 
   Future<void> stop() async {
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
+    if (_androidRunning) {
+      try {
+        await AndroidCoreService.stopEasyTier();
+      } finally {
+        _androidRunning = false;
+        _role = NetworkRole.none;
+        _networkName = null;
+        _localIp = null;
+        _nodes.clear();
+        _nodesController.add(_nodes);
+      }
+      return;
+    }
     if (_process == null) return;
 
     try {
@@ -182,8 +230,9 @@ class EasyTierService {
   }
 
   void _startNodeDiscovery() {
-    Timer.periodic(const Duration(seconds: 5), (timer) async {
-      if (_process == null) {
+    _discoveryTimer?.cancel();
+    _discoveryTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      if (!isRunning) {
         timer.cancel();
         return;
       }
@@ -197,6 +246,22 @@ class EasyTierService {
   }
 
   Future<void> _refreshNodes() async {
+    if (!isRunning) return;
+
+    if (_androidRunning) {
+      final raw = await AndroidCoreService.easyTierInfo();
+      if (raw == null || raw.trim().isEmpty) return;
+      final parsed = _parseAndroidJniInfo(raw);
+      _nodes
+        ..clear()
+        ..addAll(parsed);
+      _nodesController.add(List<NetworkNode>.from(_nodes));
+      final local = parsed.where((n) => n.isLocal && n.ip.isNotEmpty).toList();
+      if (local.isNotEmpty) {
+        _localIp = local.first.ip;
+      }
+      return;
+    }
     if (_process == null) return;
 
     try {
@@ -233,6 +298,85 @@ class EasyTierService {
     final cliName =
         PlatformSupport.isWindows ? 'easytier-cli.exe' : 'easytier-cli';
     return p.join(core.parent.path, cliName);
+  }
+
+  List<NetworkNode> _parseAndroidJniInfo(String rawJson) {
+    final nodes = <NetworkNode>[];
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map) return nodes;
+      final map = (decoded['map'] is Map) ? decoded['map'] as Map : decoded;
+      final inst = map['opl_et'] ?? (map.values.isNotEmpty ? map.values.first : null);
+      if (inst is! Map) return nodes;
+
+      String formatIpv4(dynamic v4) {
+        if (v4 is Map) {
+          final addr = v4['address'];
+          if (addr is Map && addr['addr'] is num) {
+            final n = (addr['addr'] as num).toInt();
+            if (n > 0) {
+              return '${(n >> 24) & 0xFF}.${(n >> 16) & 0xFF}.${(n >> 8) & 0xFF}.${n & 0xFF}';
+            }
+          } else if (addr is String && addr.contains('.')) {
+            return addr.split('/').first;
+          }
+        }
+        return '';
+      }
+
+      final myNode = inst['my_node_info'];
+      if (myNode is Map) {
+        final ip = formatIpv4(myNode['virtual_ipv4']);
+        nodes.add(NetworkNode(
+          hostname: (myNode['hostname'] ?? '本机').toString(),
+          ip: ip,
+          latency: 0,
+          isLocal: true,
+          recvBytes: 0,
+          sentBytes: 0,
+          tunnelProto: 'local',
+          version: (myNode['version'] ?? '').toString(),
+        ));
+      }
+
+      final pairs = inst['peer_route_pairs'];
+      if (pairs is List) {
+        for (final entry in pairs) {
+          if (entry is! Map) continue;
+          final route = entry['route'] as Map?;
+          final peer = entry['peer'] as Map?;
+          final ip = formatIpv4(route?['ipv4_addr']);
+          final host = (route?['hostname'] ?? '').toString();
+          var latency = 0;
+          var proto = '';
+          final conns = peer?['conns'];
+          if (conns is List && conns.isNotEmpty && conns.first is Map) {
+            final c = conns.first as Map;
+            final stats = c['stats'] as Map?;
+            final latUs = (stats?['latency_us'] as num?)?.toInt() ?? 0;
+            latency = latUs > 0 ? (latUs / 1000).round() : 0;
+            final tunnel = c['tunnel'] as Map?;
+            proto = (tunnel?['tunnel_type'] ?? '').toString();
+          }
+          if (host.isNotEmpty || ip.isNotEmpty) {
+            nodes.add(NetworkNode(
+              hostname: host.isEmpty ? ip : host,
+              ip: ip,
+              latency: latency,
+              isLocal: false,
+              recvBytes: 0,
+              sentBytes: 0,
+              tunnelProto: proto,
+              natType: (route?['stun_info'] is Map)
+                  ? (route!['stun_info']['udp_nat_type'] ?? '').toString()
+                  : '',
+              version: (route?['version'] ?? '').toString(),
+            ));
+          }
+        }
+      }
+    } catch (_) {}
+    return nodes;
   }
 
   List<NetworkNode> _parseNodeList(String output) {

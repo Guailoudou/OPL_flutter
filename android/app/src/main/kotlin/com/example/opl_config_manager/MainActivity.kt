@@ -103,6 +103,45 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "startEasyTier" -> {
+                    val networkName = call.argument<String>("networkName") ?: ""
+                    val peers = call.argument<String>("peers") ?: ""
+                    val isHost = call.argument<Boolean>("isHost") ?: false
+                    val intent = Intent(this, Openp2pCoreService::class.java).apply {
+                        action = Openp2pCoreService.ACTION_START_EASYTIER
+                        putExtra(Openp2pCoreService.EXTRA_ET_NETWORK_NAME, networkName)
+                        putExtra(Openp2pCoreService.EXTRA_ET_PEERS, peers)
+                        putExtra(Openp2pCoreService.EXTRA_ET_IS_HOST, isHost)
+                    }
+                    if (pendingCoreResult != null) {
+                        result.error("CORE_STARTING", "VPN authorization is pending", null)
+                        return@setMethodCallHandler
+                    }
+                    val permission = VpnService.prepare(this)
+                    if (permission == null) {
+                        launchCore(intent, result)
+                    } else {
+                        pendingCoreResult = result
+                        pendingCoreIntent = intent
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(permission, vpnRequestCode)
+                    }
+                }
+                "stopEasyTier" -> {
+                    try {
+                        val intent = Intent(this, Openp2pCoreService::class.java).apply {
+                            action = Openp2pCoreService.ACTION_STOP_EASYTIER
+                        }
+                        startService(intent)
+                        result.success(true)
+                    } catch (e: Throwable) {
+                        Log.e("OPL", "Failed to stop EasyTier", e)
+                        result.success(false)
+                    }
+                }
+                "easyTierInfo" -> {
+                    result.success(runCatching { File(filesDir, "opl-et-info.json").readText() }.getOrNull())
+                }
                 "isCoreRunning" -> {
                     @Suppress("DEPRECATION")
                     val running = (getSystemService(ACTIVITY_SERVICE) as ActivityManager)

@@ -6,8 +6,10 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.easytier.jni.EasyTierJNI
 import openp2p.Openp2p
 import org.json.JSONObject
 import top.fastp2p.cclient.NativeClient
@@ -32,6 +34,7 @@ class Openp2pCoreService : VpnService() {
     @Volatile private var stopping = false
     @Volatile private var coreStarted = false
     @Volatile private var activeCoreType = "openp2p"
+    @Volatile private var easyTierTun: ParcelFileDescriptor? = null
     private val lan = LanDiscovery()
     private var virtual: VirtualLan? = null
     private val vpnBridge by lazy { AndroidVpnBridge(this) }
@@ -48,10 +51,29 @@ class Openp2pCoreService : VpnService() {
             if (!coreStarted) stopSelf()
             return if (virtual == null) START_STICKY else START_NOT_STICKY
         }
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_STOP_EASYTIER) {
             preferences.edit().putBoolean(KEY_DESIRED_RUNNING, false).commit()
             stopping = true
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_START_EASYTIER) {
+            if (coreStarted) {
+                Log.w(TAG, "Core/EasyTier is already running")
+                return START_NOT_STICKY
+            }
+            val networkName = intent.getStringExtra(EXTRA_ET_NETWORK_NAME).orEmpty().trim()
+            val peers = intent.getStringExtra(EXTRA_ET_PEERS).orEmpty().trim()
+            preferences.edit().putBoolean(KEY_DESIRED_RUNNING, false).apply()
+            stopping = false
+            coreStarted = true
+            activeCoreType = "easytier"
+            executor.execute {
+                runEasyTierCore(networkName, peers)
+                coreStarted = false
+                if (!stopping) stopSelf()
+            }
             return START_NOT_STICKY
         }
 
@@ -270,16 +292,144 @@ class Openp2pCoreService : VpnService() {
         }
     }
 
+    private fun buildEasyTierToml(networkName: String, peersCsv: String): String {
+        val safeName = networkName.replace("\\", "\\\\").replace("\"", "\\\"")
+        val sb = StringBuilder()
+        sb.append("instance_name = \"").append(EASYTIER_INSTANCE_NAME).append("\"\n")
+        sb.append("dhcp = true\n")
+        sb.append("listeners = [\"tcp://0.0.0.0:11010\", \"udp://0.0.0.0:11010\"]\n\n")
+        sb.append("[network_identity]\n")
+        sb.append("network_name = \"").append(safeName).append("\"\n")
+        sb.append("network_secret = \"\"\n\n")
+        peersCsv.split(',', ';', '\n', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { uri ->
+                val safeUri = uri.replace("\\", "\\\\").replace("\"", "\\\"")
+                sb.append("[[peer]]\nuri = \"").append(safeUri).append("\"\n\n")
+            }
+        sb.append("[flags]\n")
+        sb.append("enable_encryption = true\n")
+        sb.append("enable_ipv6 = true\n")
+        return sb.toString()
+    }
+
+    private fun extractEasyTierLocalIpv4(infoJson: String?): String? {
+        if (infoJson.isNullOrBlank()) return null
+        return runCatching {
+            val root = JSONObject(infoJson)
+            val map = root.optJSONObject("map") ?: root
+            val inst = map.optJSONObject(EASYTIER_INSTANCE_NAME)
+                ?: map.keys().asSequence().firstOrNull()?.let { map.optJSONObject(it) }
+                ?: return null
+            val myNode = inst.optJSONObject("my_node_info") ?: return null
+            val v4 = myNode.optJSONObject("virtual_ipv4") ?: return null
+            val addrObj = v4.optJSONObject("address")
+            if (addrObj != null) {
+                val raw = addrObj.optLong("addr", 0L)
+                if (raw > 0L) {
+                    return "${(raw shr 24) and 0xFF}.${(raw shr 16) and 0xFF}.${(raw shr 8) and 0xFF}.${raw and 0xFF}"
+                }
+            }
+            val direct = v4.optString("address", "").trim()
+            if (direct.contains('.')) direct.substringBefore('/') else null
+        }.getOrNull()
+    }
+
+    private fun runEasyTierCore(networkName: String, peersCsv: String) {
+        val infoFile = File(filesDir, "opl-et-info.json")
+        infoFile.delete()
+        try {
+            val toml = buildEasyTierToml(networkName, peersCsv)
+            Log.i(TAG, "Starting EasyTier Android instance for network: $networkName")
+            EasyTierJNI.runNetworkInstance(toml)
+
+            var tunAttached = false
+            var attachedIp: String? = null
+            var waitCount = 0
+
+            while (!stopping) {
+                val info = runCatching { EasyTierJNI.collectNetworkInfos(16) }.getOrNull()
+                if (!info.isNullOrBlank()) {
+                    runCatching { infoFile.writeText(info, StandardCharsets.UTF_8) }
+                }
+
+                val ip = extractEasyTierLocalIpv4(info)
+                if (!tunAttached && (ip != null || waitCount >= 6)) {
+                    val useIp = ip ?: "10.126.126.1"
+                    val prefix = useIp.substringBeforeLast('.') + ".0"
+                    val pfd = Builder()
+                        .setSession("OPL EasyTier")
+                        .setMtu(1380)
+                        .addAddress(useIp, 24)
+                        .addRoute(prefix, 24)
+                        .also { b -> runCatching { b.addDisallowedApplication(packageName) } }
+                        .establish()
+                    if (pfd != null) {
+                        easyTierTun = pfd
+                        EasyTierJNI.setTunFd(EASYTIER_INSTANCE_NAME, pfd.fd)
+                        tunAttached = true
+                        attachedIp = useIp
+                        Log.i(TAG, "EasyTier TUN attached at $useIp (fd=${pfd.fd})")
+                    }
+                } else if (tunAttached && ip != null && ip != attachedIp) {
+                    // DHCP 分配到新 IP 时重建 TUN 并重新挂载
+                    runCatching { easyTierTun?.close() }
+                    easyTierTun = null
+                    val prefix = ip.substringBeforeLast('.') + ".0"
+                    val pfd = Builder()
+                        .setSession("OPL EasyTier")
+                        .setMtu(1380)
+                        .addAddress(ip, 24)
+                        .addRoute(prefix, 24)
+                        .also { b -> runCatching { b.addDisallowedApplication(packageName) } }
+                        .establish()
+                    if (pfd != null) {
+                        easyTierTun = pfd
+                        EasyTierJNI.setTunFd(EASYTIER_INSTANCE_NAME, pfd.fd)
+                        attachedIp = ip
+                        Log.i(TAG, "EasyTier TUN re-attached at $ip")
+                    }
+                }
+
+                waitCount++
+                try {
+                    Thread.sleep(2000L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "EasyTier Android error", t)
+        } finally {
+            runCatching { EasyTierJNI.deleteNetworkInstance(EASYTIER_INSTANCE_NAME) }
+            runCatching { EasyTierJNI.retainNetworkInstance(emptyArray()) }
+            runCatching { easyTierTun?.close() }
+            easyTierTun = null
+            infoFile.delete()
+        }
+    }
+
     override fun onDestroy() {
         stopping = true
         coreStarted = false
         lan.announce(0)
-        if (virtual == null) vpnBridge.stop() else virtual?.stop()
-        if (activeCoreType != "fastp2p") {
-            try {
-                Openp2p.stopModule()
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to stop OpenP2P core", t)
+        if (activeCoreType == "easytier") {
+            runCatching { EasyTierJNI.deleteNetworkInstance(EASYTIER_INSTANCE_NAME) }
+            runCatching { EasyTierJNI.retainNetworkInstance(emptyArray()) }
+            runCatching { easyTierTun?.close() }
+            easyTierTun = null
+            File(filesDir, "opl-et-info.json").delete()
+        } else {
+            if (virtual == null) vpnBridge.stop() else virtual?.stop()
+            if (activeCoreType != "fastp2p") {
+                try {
+                    Openp2p.stopModule()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to stop OpenP2P core", t)
+                }
             }
         }
         executor.shutdownNow()
@@ -321,12 +471,18 @@ class Openp2pCoreService : VpnService() {
         const val ACTION_LAN = "com.example.opl_config_manager.action.LAN"
         const val ACTION_START = "com.example.opl_config_manager.action.START_CORE"
         const val ACTION_STOP = "com.example.opl_config_manager.action.STOP_CORE"
+        const val ACTION_START_EASYTIER = "com.example.opl_config_manager.action.START_EASYTIER"
+        const val ACTION_STOP_EASYTIER = "com.example.opl_config_manager.action.STOP_EASYTIER"
         const val EXTRA_BASE_DIR = "baseDir"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_SHARE_BANDWIDTH = "shareBandwidth"
         const val EXTRA_LOG_LEVEL = "logLevel"
         const val EXTRA_CORE_TYPE = "coreType"
         const val EXTRA_CONFIG_PATH = "configPath"
+        const val EXTRA_ET_NETWORK_NAME = "etNetworkName"
+        const val EXTRA_ET_PEERS = "etPeers"
+        const val EXTRA_ET_IS_HOST = "etIsHost"
+        private const val EASYTIER_INSTANCE_NAME = "opl_et"
         private const val MAX_RECONNECT_ATTEMPTS = 3
         private const val RECONNECT_DELAY_MS = 5000L
         private const val BACKGROUND_RECONNECT_DELAY_MS = 15000L

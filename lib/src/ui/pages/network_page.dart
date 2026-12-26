@@ -17,6 +17,14 @@ class NetworkPage extends StatelessWidget {
       : const _DesktopNetworkPage();
 }
 
+/// EasyTier 虚拟局域网页面（桌面端与 Android 通用）
+class EasyTierPage extends StatelessWidget {
+  const EasyTierPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _DesktopNetworkPage();
+}
+
 class _NodePicker extends StatefulWidget {
   const _NodePicker();
 

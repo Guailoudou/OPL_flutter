@@ -8,6 +8,7 @@ import '../../services/update_service.dart';
 import '../../state/app_controller.dart';
 import '../opl_theme.dart';
 import 'logs_page.dart';
+import 'network_page.dart';
 import 'notices_page.dart';
 import 'opl_settings.dart';
 import 'tunnels_page.dart';
@@ -41,6 +42,7 @@ class _OplShellState extends State<OplShell> {
   int index = 0;
   static const tabs = [
     ('隧道', Icons.link, TunnelsPage()),
+    ('EasyTier', Icons.public, EasyTierPage()),
     ('OpenP2P', Icons.hub_outlined, VirtualNetwork()),
     ('日志', Icons.terminal, LogsPage()),
     ('公告', Icons.notifications_none, NoticesPage()),
