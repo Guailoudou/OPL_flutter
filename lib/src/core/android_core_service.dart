@@ -22,6 +22,8 @@ class AndroidCoreService {
     required String token,
     required int shareBandwidth,
     required int logLevel,
+    String coreType = 'openp2p',
+    String? configPath,
   }) async {
     if (!PlatformSupport.isAndroid) {
       return false;
@@ -34,6 +36,8 @@ class AndroidCoreService {
         'token': token,
         'shareBandwidth': shareBandwidth,
         'logLevel': logLevel,
+        'coreType': coreType,
+        if (configPath != null) 'configPath': configPath,
       });
       return result ?? false;
     } catch (e) {

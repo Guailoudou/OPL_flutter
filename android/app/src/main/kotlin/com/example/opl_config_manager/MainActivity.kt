@@ -65,12 +65,16 @@ class MainActivity : FlutterActivity() {
                     val token = call.argument<String>("token") ?: ""
                     val shareBandwidth = call.argument<Int>("shareBandwidth") ?: 0
                     val logLevel = call.argument<Int>("logLevel") ?: 1
+                    val coreType = call.argument<String>("coreType") ?: "openp2p"
+                    val configPath = call.argument<String>("configPath") ?: ""
                     val intent = Intent(this, Openp2pCoreService::class.java).apply {
                         action = Openp2pCoreService.ACTION_START
                         putExtra(Openp2pCoreService.EXTRA_BASE_DIR, baseDir)
                         putExtra(Openp2pCoreService.EXTRA_TOKEN, token)
                         putExtra(Openp2pCoreService.EXTRA_SHARE_BANDWIDTH, shareBandwidth)
                         putExtra(Openp2pCoreService.EXTRA_LOG_LEVEL, logLevel)
+                        putExtra(Openp2pCoreService.EXTRA_CORE_TYPE, coreType)
+                        putExtra(Openp2pCoreService.EXTRA_CONFIG_PATH, configPath)
                     }
                     call.argument<String>("wireguard")?.let { intent.putExtra("wireguard", it) }
                     if (pendingCoreResult != null) {

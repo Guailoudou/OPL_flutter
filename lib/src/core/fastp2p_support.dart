@@ -33,8 +33,9 @@ class FastP2pSupport {
   static const int serverPort = 27183;
   static final BigInt defaultToken = BigInt.parse('2115392132806551');
 
-  /// 目前桌面端支持直接拉起 fastp2p 可执行文件。
-  static bool get isSupportedPlatform => PlatformPaths.isDesktop;
+  /// 桌面端（可执行文件）与 Android 端（内置 arm64-v8a libfastp2p_jni.so）均已支持。
+  static bool get isSupportedPlatform =>
+      PlatformPaths.isDesktop || PlatformSupport.isAndroid;
 
   static String get executableName =>
       PlatformSupport.isWindows ? 'fastp2p.exe' : 'fastp2p';

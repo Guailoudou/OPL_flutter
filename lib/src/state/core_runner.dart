@@ -229,9 +229,9 @@ class CoreRunner {
         config.network.serverHost.toLowerCase() == FastP2pSupport.serverHost;
 
     if (PlatformSupport.isAndroidLike) {
-      if (_activeCoreIsFastP2p) {
+      if (_activeCoreIsFastP2p && PlatformSupport.isOhos) {
         _activeCoreIsFastP2p = false;
-        throw UnsupportedError('当前移动端暂不支持 FastP2P 实验核心，请切换回 OpenP2P 节点。');
+        throw UnsupportedError('鸿蒙端暂不支持 FastP2P 实验核心，请切换回 OpenP2P 节点。');
       }
       virtualId = null;
       await _startMobileCore(config, wireguard, address);
@@ -392,8 +392,16 @@ class CoreRunner {
       // The OHOS VPN extension and the Flutter UI share this app sandbox. The
       // native core writes its log to the same directory that the reader polls.
       await Directory(p.join(dirPath, 'log')).create(recursive: true);
-      logs.add('[core] starting $platformName core at: $dirPath');
-      await _startAndroidLogReader(dirPath);
+
+      String? fastP2pCfgPath;
+      if (_activeCoreIsFastP2p && PlatformSupport.isAndroid) {
+        fastP2pCfgPath = await FastP2pSupport.convertAndWriteConfig(config);
+        logs.add('[fastp2p] starting android native core with: $fastP2pCfgPath');
+        await _startAndroidLogReader(dirPath, logFileName: 'fastp2p.log');
+      } else {
+        logs.add('[core] starting $platformName core at: $dirPath');
+        await _startAndroidLogReader(dirPath);
+      }
 
       final success = PlatformSupport.isOhos
           ? await OhosCoreService.startCore(
@@ -405,9 +413,13 @@ class CoreRunner {
           : await AndroidCoreService.startCore(
               wireguard: wireguard,
               baseDir: dirPath,
-              token: config.network.token.toString(),
+              token: _activeCoreIsFastP2p
+                  ? FastP2pSupport.defaultToken.toString()
+                  : config.network.token.toString(),
               shareBandwidth: config.network.shareBandwidth,
               logLevel: config.logLevel,
+              coreType: _activeCoreIsFastP2p ? 'fastp2p' : 'openp2p',
+              configPath: fastP2pCfgPath,
             );
       if (success) {
         virtualId = address;
@@ -504,10 +516,10 @@ class CoreRunner {
   }
 
   Future<void> _startAndroidLogReader(String baseDir,
-      {bool restore = false}) async {
+      {bool restore = false, String logFileName = 'openp2p.log'}) async {
     final generation = _generation;
     await _stopAndroidLogReader();
-    final file = File(p.join(baseDir, 'log', 'openp2p.log'));
+    final file = File(p.join(baseDir, 'log', logFileName));
     var offset = 0;
     try {
       if (await file.exists()) offset = await file.length();
@@ -571,7 +583,9 @@ class CoreRunner {
         final line = utf8
             .decode(_partialLine.sublist(start, i), allowMalformed: true)
             .trimRight();
-        if (line.isNotEmpty) _output('[core/native] $line');
+        if (line.isNotEmpty) {
+          _output(_activeCoreIsFastP2p ? line : '[core/native] $line');
+        }
         start = i + 1;
       }
       _partialLine.removeRange(0, start);

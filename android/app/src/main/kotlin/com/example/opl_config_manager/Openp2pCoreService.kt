@@ -9,6 +9,11 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import openp2p.Openp2p
+import org.json.JSONObject
+import top.fastp2p.cclient.NativeClient
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -26,6 +31,7 @@ class Openp2pCoreService : VpnService() {
     }
     @Volatile private var stopping = false
     @Volatile private var coreStarted = false
+    @Volatile private var activeCoreType = "openp2p"
     private val lan = LanDiscovery()
     private var virtual: VirtualLan? = null
     private val vpnBridge by lazy { AndroidVpnBridge(this) }
@@ -67,11 +73,16 @@ class Openp2pCoreService : VpnService() {
                 ?: preferences.getInt(EXTRA_SHARE_BANDWIDTH, 0)
             val logLevel = intent?.getIntExtra(EXTRA_LOG_LEVEL, 1)
                 ?: preferences.getInt(EXTRA_LOG_LEVEL, 1)
+            val coreType = intent?.getStringExtra(EXTRA_CORE_TYPE)
+                ?: preferences.getString(EXTRA_CORE_TYPE, "openp2p").orEmpty()
+            val configPath = intent?.getStringExtra(EXTRA_CONFIG_PATH)
+                ?: preferences.getString(EXTRA_CONFIG_PATH, "").orEmpty()
             val config = intent?.getStringExtra("wireguard")
             if (config != null) {
                 preferences.edit().putBoolean(KEY_DESIRED_RUNNING, false).apply()
                 coreStarted = true
                 stopping = false
+                activeCoreType = "openp2p"
                 val session = VirtualLan(this) { if (!stopping) stopSelf() }
                 virtual = session
                 executor.execute {
@@ -93,16 +104,23 @@ class Openp2pCoreService : VpnService() {
                 .putString(EXTRA_TOKEN, token)
                 .putInt(EXTRA_SHARE_BANDWIDTH, shareBandwidth)
                 .putInt(EXTRA_LOG_LEVEL, logLevel)
+                .putString(EXTRA_CORE_TYPE, coreType)
+                .putString(EXTRA_CONFIG_PATH, configPath)
                 .apply()
             stopping = false
             coreStarted = true
+            activeCoreType = coreType
             vpnBridge.start()
 
             executor.execute {
-                runCore(baseDir, token, shareBandwidth, logLevel)
+                if (coreType == "fastp2p") {
+                    runFastP2pCore(baseDir, configPath, token)
+                } else {
+                    runCore(baseDir, token, shareBandwidth, logLevel)
+                }
                 coreStarted = false
                 if (!stopping) {
-                    Log.e(TAG, "OpenP2P core stopped unexpectedly; keeping UI process alive")
+                    Log.e(TAG, "Core ($coreType) stopped unexpectedly; keeping UI process alive")
                 }
                 if (!stopping) stopSelf()
             }
@@ -168,15 +186,101 @@ class Openp2pCoreService : VpnService() {
         }
     }
 
+    private class FastP2pEventBridge(private val logFile: File) {
+        @Suppress("unused")
+        fun onNativeEvent(type: Int, state: Int, code: Int, id: String, message: String) {
+            val eventName = when (type) {
+                0 -> "state"
+                1 -> "tunnel"
+                else -> "event"
+            }
+            val json = JSONObject().apply {
+                put("event", eventName)
+                put("state", state)
+                put("id", id)
+                put("code", code)
+                put("message", message)
+            }
+            appendLogLine(logFile, json.toString())
+        }
+
+        private fun appendLogLine(file: File, line: String) {
+            try {
+                file.parentFile?.mkdirs()
+                FileOutputStream(file, true).use { out ->
+                    out.write((line + "\n").toByteArray(StandardCharsets.UTF_8))
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to write fastp2p log line", t)
+            }
+        }
+    }
+
+    private fun runFastP2pCore(baseDir: String, configPath: String, token: String) {
+        val logDir = File(baseDir, "log").apply { mkdirs() }
+        val logFile = File(logDir, "fastp2p.log")
+        val cfgFile = if (configPath.isNotEmpty()) File(configPath) else File(baseDir, "fastp2p.config.json")
+        val listener = FastP2pEventBridge(logFile)
+
+        while (!stopping) {
+            var handle = 0L
+            try {
+                if (!cfgFile.isFile) {
+                    listener.onNativeEvent(0, 0, -1, "0", "fastp2p config file missing: ${cfgFile.absolutePath}")
+                    break
+                }
+                val jsonBytes = cfgFile.readBytes()
+                val caPath = runCatching { NativeClient.resolveSystemCa(this) }.getOrNull()
+                handle = NativeClient.create(jsonBytes, token, caPath, listener)
+                if (handle == 0L) {
+                    listener.onNativeEvent(0, 0, -1, "0", "fastp2p native create failed")
+                    break
+                }
+                if (NativeClient.start(handle) != 0) {
+                    listener.onNativeEvent(0, 0, -1, "0", "fastp2p native start failed")
+                    break
+                }
+                while (!stopping) {
+                    val rc = NativeClient.step(handle)
+                    if (rc == NativeClient.STEP_RESTART_REQUESTED) {
+                        listener.onNativeEvent(0, 1, 0, "0", "fastp2p restart requested")
+                        break
+                    }
+                    if (rc != 0) {
+                        listener.onNativeEvent(0, 0, rc, "0", "fastp2p step exited with code $rc")
+                        break
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "FastP2P native error", t)
+                listener.onNativeEvent(0, 0, -1, "0", "fastp2p error: ${t.message}")
+            } finally {
+                if (handle != 0L) {
+                    runCatching { NativeClient.destroy(handle) }
+                }
+            }
+            if (!stopping) {
+                try {
+                    Thread.sleep(RECONNECT_DELAY_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         stopping = true
         coreStarted = false
         lan.announce(0)
         if (virtual == null) vpnBridge.stop() else virtual?.stop()
-        try {
-            Openp2p.stopModule()
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to stop OpenP2P core", t)
+        if (activeCoreType != "fastp2p") {
+            try {
+                Openp2p.stopModule()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to stop OpenP2P core", t)
+            }
         }
         executor.shutdownNow()
         super.onDestroy()
@@ -221,6 +325,8 @@ class Openp2pCoreService : VpnService() {
         const val EXTRA_TOKEN = "token"
         const val EXTRA_SHARE_BANDWIDTH = "shareBandwidth"
         const val EXTRA_LOG_LEVEL = "logLevel"
+        const val EXTRA_CORE_TYPE = "coreType"
+        const val EXTRA_CONFIG_PATH = "configPath"
         private const val MAX_RECONNECT_ATTEMPTS = 3
         private const val RECONNECT_DELAY_MS = 5000L
         private const val BACKGROUND_RECONNECT_DELAY_MS = 15000L
