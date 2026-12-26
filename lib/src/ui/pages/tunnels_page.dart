@@ -4,14 +4,15 @@ import 'package:provider/provider.dart';
 
 import '../../core/config_models.dart';
 import '../../core/connection_code.dart';
-import '../../core/platform_paths.dart';
+import '../../core/fastp2p_support.dart';
 import '../../core/platform_support.dart';
 import '../../services/mc_slp_service.dart';
 import '../../state/app_controller.dart';
 import '../../core/uid.dart';
 import '../widgets/status_dot.dart';
-import 'preset_page.dart';
+import 'diagnostic_page.dart';
 import 'opl_shell.dart' show copyText;
+import 'preset_page.dart';
 
 class TunnelsPage extends StatelessWidget {
   const TunnelsPage({super.key});
@@ -23,9 +24,8 @@ class TunnelsPage extends StatelessWidget {
     final runtime = controller.coreRunner.status;
 
     if (cfg == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Center(child: CircularProgressIndicator());
     }
-    final enabled = cfg.apps.where((t) => t.enabled == 1).toList();
     Future<void> run(Future<void> Function() operation) async {
       if (!context.mounted) return;
       try {
@@ -155,256 +155,419 @@ class TunnelsPage extends StatelessWidget {
       );
     }
 
-    if (PlatformSupport.isAndroid) {
-      final uid = runtime.node ?? cfg.network.node;
-      final locked = controller.coreRunning || controller.coreRunner.busy;
-      return Scaffold(
-        body: ReorderableListView.builder(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-          buildDefaultDragHandles: false,
-          header:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 10, runSpacing: 6, children: [
-              OutlinedButton.icon(
-                  onPressed: locked
-                      ? null
-                      : () =>
-                          run(() => _showQuickAddDialog(context, controller)),
-                  icon: const Icon(Icons.content_paste, size: 17),
-                  label: const Text('快速添加')),
-              FilledButton.icon(
-                  onPressed: locked ? null : add,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('新建连接')),
-            ]),
-            const SizedBox(height: 6),
-            Card(
-                child: Column(children: [
-              ListTile(
-                  leading: const Icon(Icons.person_outline),
-                  title: const Text('本机 UID'),
-                  subtitle: SelectableText(uid,
-                      style: const TextStyle(
-                          fontFamily: 'monospace', fontSize: 15)),
-                  trailing: IconButton(
-                      tooltip: '复制本机 UID',
-                      onPressed: () => copyText(context, uid, '本机 UID'),
-                      icon: const Icon(Icons.copy_outlined))),
-              const Divider(height: 1),
-              ListTile(
-                  leading: const Icon(Icons.share_outlined),
-                  title: const Text('共享带宽'),
-                  trailing: TextButton(
-                      onPressed: locked
-                          ? null
-                          : () async {
-                              final form = GlobalKey<FormState>();
-                              var value = cfg.network.shareBandwidth;
-                              final changed = await showDialog<int>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                          title: const Text('共享带宽'),
-                                          content: Form(
-                                              key: form,
-                                              child: TextFormField(
-                                                  initialValue: '$value',
-                                                  keyboardType:
-                                                      TextInputType.number,
-                                                  autofocus: true,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                          suffixText: 'Mbps'),
-                                                  validator: (text) {
-                                                    value = int.tryParse(
-                                                            text?.trim() ??
-                                                                '') ??
-                                                        -1;
-                                                    return value < 0 ||
-                                                            value > 2147483647
-                                                        ? '请输入有效的非负整数'
-                                                        : null;
-                                                  })),
-                                          actions: [
-                                            TextButton(
-                                                onPressed: () =>
-                                                    Navigator.pop(ctx),
-                                                child: const Text('取消')),
-                                            FilledButton(
-                                                onPressed: () {
-                                                  if (form.currentState!
-                                                      .validate()) {
-                                                    Navigator.pop(ctx, value);
-                                                  }
-                                                },
-                                                child: const Text('保存'))
-                                          ]));
-                              if (changed != null) {
-                                await run(() =>
-                                    controller.updateShareBandwidth(changed));
-                              }
-                            },
-                      child: Text('${cfg.network.shareBandwidth} Mbps'))),
-            ])),
-            if (cfg.apps.isEmpty)
-              const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 38, horizontal: 18),
-                  child: Center(
-                      child: Column(children: [
-                    Icon(Icons.link_outlined, size: 38),
-                    SizedBox(height: 12),
-                    Text('还没有任何隧道',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 17)),
-                    SizedBox(height: 8),
-                    Text('点击“新建连接”手动配置，或复制好友联机码后点击“快速添加”。',
-                        textAlign: TextAlign.center)
-                  ])))
-            else
-              const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('拖动左侧把手可调整排序')),
-          ]),
-          itemCount: cfg.apps.length,
-          itemBuilder: (ctx, i) =>
-              KeyedSubtree(key: ObjectKey(cfg.apps[i]), child: tile(ctx, i)),
-          onReorder: (from, to) {
-            if (locked) return;
-            if (to > from) to--;
-            if (to == from) return;
-            final apps = [...cfg.apps];
-            final moved = apps.removeAt(from);
-            apps.insert(to, moved);
-            run(() => controller.saveConfig(cfg.copyWith(apps: apps)));
-          },
-        ),
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('隧道'),
-        actions: [
-          IconButton(
-            tooltip: '预设隧道',
-            onPressed: controller.coreRunning
-                ? null
-                : () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (context) => const PresetPage()),
-                    );
-                  },
-            icon: const Icon(Icons.list_alt),
-          ),
-          IconButton(
-            tooltip: '刷新配置',
-            onPressed: controller.coreRunning
-                ? null
-                : () => run(controller.reloadConfig),
-            icon: const Icon(Icons.refresh),
-          ),
-          PopupMenuButton<String>(
-              tooltip: '批量操作',
-              onSelected: (action) async {
-                if (action == 'export') {
-                  await Clipboard.setData(ClipboardData(
-                      text: ConnectionCode.generateMulti(enabled)));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text('已复制 ${enabled.length} 条启用隧道的连接码')));
-                  }
-                } else if (action == 'off') {
-                  await run(() => controller.saveConfig(cfg.copyWith(apps: [
-                        for (final t in cfg.apps) t.copyWith(enabled: 0)
-                      ])));
-                } else {
-                  final reset = await showDialog<bool>(
-                      context: context,
-                      builder: (d) => AlertDialog(
-                              title: const Text('重置 UID？'),
-                              content: const Text('重置后，对方需要使用新 UID 连接你。'),
-                              actions: [
-                                TextButton(
-                                    onPressed: () => Navigator.pop(d),
-                                    child: const Text('取消')),
-                                FilledButton(
-                                    onPressed: () => Navigator.pop(d, true),
-                                    child: const Text('重置'))
-                              ]));
-                  if (reset == true) await run(controller.resetUid);
-                }
-              },
-              itemBuilder: (_) => [
-                    PopupMenuItem(
-                        enabled: enabled.isNotEmpty,
-                        value: 'export',
-                        child: const Text('导出已启用隧道的连接码')),
-                    PopupMenuItem(
-                        enabled: enabled.isNotEmpty && !controller.coreRunning,
-                        value: 'off',
-                        child: const Text('全部停用')),
-                    PopupMenuItem(
-                        enabled: !controller.coreRunning,
-                        value: 'reset',
-                        child: const Text('重置 UID')),
-                  ]),
-        ],
-      ),
-      body: Column(
-        children: [
-          _UidBanner(uid: runtime.node ?? cfg.network.node),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-              itemCount: cfg.apps.length + 1,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, idx) {
-                if (idx == 0) {
-                  return _PathBanner();
-                }
-                final i = idx - 1;
-                return tile(context, i);
+    final uid = runtime.node ?? cfg.network.node;
+    final locked = controller.coreRunning || controller.coreRunner.busy;
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 680;
+
+    Future<void> editShareBandwidth() async {
+      final form = GlobalKey<FormState>();
+      var value = cfg.network.shareBandwidth;
+      final changed = await showDialog<int>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('共享带宽'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              initialValue: '$value',
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              decoration: const InputDecoration(suffixText: 'Mbps'),
+              validator: (text) {
+                value = int.tryParse(text?.trim() ?? '') ?? -1;
+                return value < 0 || value > 2147483647
+                    ? '请输入有效的非负整数'
+                    : null;
               },
             ),
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (form.currentState!.validate()) {
+                  Navigator.pop(ctx, value);
+                }
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (changed != null) {
+        await run(() => controller.updateShareBandwidth(changed));
+      }
+    }
+
+    final headerActions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (!PlatformSupport.isWeb)
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const DiagnosticPage()),
+            ),
+            icon: const Icon(Icons.network_check_outlined, size: 16),
+            label: const Text('网络诊断'),
+          ),
+        OutlinedButton.icon(
+          onPressed: locked
+              ? null
+              : () => run(() => _showQuickAddDialog(context, controller)),
+          icon: const Icon(Icons.bolt_outlined, size: 17),
+          label: const Text('快速添加'),
+        ),
+        FilledButton.icon(
+          onPressed: locked ? null : add,
+          icon: const Icon(Icons.add, size: 17),
+          label: const Text('新建连接'),
+        ),
+      ],
+    );
+
+    final pillBg = dark
+        ? Colors.black.withValues(alpha: 0.28)
+        : Colors.black.withValues(alpha: 0.045);
+    final pillBorder = dark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.10);
+
+    final uidStrip = Card(
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: wide ? 16 : 12,
+          vertical: wide ? 10 : 10,
+        ),
+        child: wide
+            ? Row(
+                children: [
+                  Icon(Icons.key_outlined,
+                      size: 16,
+                      color: scheme.onSurface.withValues(alpha: 0.72)),
+                  const SizedBox(width: 8),
+                  const Text('本机 UID',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    flex: 3,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: pillBorder),
+                      ),
+                      child: SelectableText(
+                        uid.isEmpty ? '未获取' : uid,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: uid.isEmpty
+                        ? null
+                        : () => copyText(context, uid, '本机 UID'),
+                    icon: const Icon(Icons.copy_outlined, size: 14),
+                    label: const Text('复制'),
+                  ),
+                  const SizedBox(width: 14),
+                  Container(
+                    width: 1,
+                    height: 22,
+                    color: pillBorder,
+                  ),
+                  const SizedBox(width: 14),
+                  Icon(Icons.ios_share_outlined,
+                      size: 16,
+                      color: scheme.onSurface.withValues(alpha: 0.72)),
+                  const SizedBox(width: 6),
+                  const Text('共享带宽',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: locked ? null : editShareBandwidth,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: pillBorder),
+                      ),
+                      child: Text(
+                        '${cfg.network.shareBandwidth}',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Mbps',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: scheme.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  if (FastP2pSupport.isSupportedPlatform) ...[
+                    const SizedBox(width: 14),
+                    Container(width: 1, height: 22, color: pillBorder),
+                    const SizedBox(width: 14),
+                    Tooltip(
+                      message: '0 条启用隧道时同时运行 OpenP2P 与 FastP2P 作为房主',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('双核兼容',
+                              style: TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w500)),
+                          const SizedBox(width: 4),
+                          Switch(
+                            value: controller.settings.dualCoreHostCompat,
+                            onChanged: locked
+                                ? null
+                                : (v) => controller.updateSettings(
+                                      controller.settings
+                                          .copyWith(dualCoreHostCompat: v),
+                                    ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.key_outlined,
+                          size: 16,
+                          color: scheme.onSurface.withValues(alpha: 0.72)),
+                      const SizedBox(width: 6),
+                      const Text('本机 UID',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w500)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: pillBg,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: pillBorder),
+                          ),
+                          child: SelectableText(
+                            uid.isEmpty ? '未获取' : uid,
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制本机 UID',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: uid.isEmpty
+                            ? null
+                            : () => copyText(context, uid, '本机 UID'),
+                        icon: const Icon(Icons.copy_outlined, size: 17),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.ios_share_outlined,
+                              size: 15,
+                              color: scheme.onSurface.withValues(alpha: 0.72)),
+                          const SizedBox(width: 6),
+                          const Text('共享带宽', style: TextStyle(fontSize: 12.5)),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: locked ? null : editShareBandwidth,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pillBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: pillBorder),
+                              ),
+                              child: Text(
+                                '${cfg.network.shareBandwidth} Mbps',
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (FastP2pSupport.isSupportedPlatform)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('双核兼容',
+                                style: TextStyle(fontSize: 12.5)),
+                            const SizedBox(width: 4),
+                            Switch(
+                              value: controller.settings.dualCoreHostCompat,
+                              onChanged: locked
+                                  ? null
+                                  : (v) => controller.updateSettings(
+                                        controller.settings
+                                            .copyWith(dualCoreHostCompat: v),
+                                      ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+              ),
       ),
-      floatingActionButton: _FabRow(
-        onAdd: add,
-        onQuickAdd: () async {
-          if (controller.coreRunning) {
-            await _showConfigLockedDialog(context);
-            return;
-          }
-          await run(() => _showQuickAddDialog(context, controller));
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: ReorderableListView.builder(
+        padding: EdgeInsets.fromLTRB(
+            wide ? 22 : 12, wide ? 18 : 12, wide ? 22 : 12, 16),
+        buildDefaultDragHandles: false,
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '隧道管理',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '管理点对点端口转发隧道，拖动左侧把手可调整排序',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurface.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  headerActions,
+                ],
+              )
+            else ...[
+              const Text(
+                '隧道管理',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '管理点对点端口转发隧道，拖动左侧把手可调整排序',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurface.withValues(alpha: 0.62),
+                ),
+              ),
+              const SizedBox(height: 10),
+              headerActions,
+            ],
+            const SizedBox(height: 12),
+            uidStrip,
+            const SizedBox(height: 10),
+            if (cfg.apps.isEmpty)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(vertical: 42, horizontal: 18),
+                child: Center(
+                  child: Column(
+                    children: [
+                      Icon(Icons.link_outlined,
+                          size: 40,
+                          color: scheme.onSurface.withValues(alpha: 0.40)),
+                      const SizedBox(height: 12),
+                      const Text(
+                        '还没有任何隧道',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 16),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '点击「新建连接」手动配置，或复制好友联机码后点击「快速添加」。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurface.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        itemCount: cfg.apps.length,
+        itemBuilder: (ctx, i) => Padding(
+          key: ObjectKey(cfg.apps[i]),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: tile(ctx, i),
+        ),
+        onReorder: (from, to) {
+          if (locked) return;
+          if (to > from) to--;
+          if (to == from) return;
+          final apps = [...cfg.apps];
+          final moved = apps.removeAt(from);
+          apps.insert(to, moved);
+          run(() => controller.saveConfig(cfg.copyWith(apps: apps)));
         },
-        onStart: () async {
-          try {
-            final wasRunning = controller.coreRunning;
-            if (wasRunning) {
-              await controller.stopCore();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已停止核心')),
-                );
-              }
-            } else {
-              await controller.startCore();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已启动核心')),
-                );
-              }
-            }
-          } catch (e) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('操作失败：$e')),
-              );
-            }
-          }
-        },
-        isRunning: controller.coreRunning,
       ),
     );
   }
@@ -424,128 +587,6 @@ Future<void> _showConfigLockedDialog(BuildContext context) async {
       ],
     ),
   );
-}
-
-class _UidBanner extends StatelessWidget {
-  const _UidBanner({required this.uid});
-
-  final String uid;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = context.watch<AppController>();
-    final isRunning = controller.coreRunning;
-    final runtime = controller.coreRunner.status;
-    final isLoggedIn = runtime.online;
-
-    Color statusColor;
-    if (!isRunning) {
-      statusColor = Colors.grey;
-    } else if (!isLoggedIn) {
-      statusColor = Colors.orange;
-    } else {
-      statusColor = Colors.green;
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const Icon(Icons.person),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '我的 UID',
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          uid.isEmpty ? '未获取到 UID' : uid,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      StatusDot(color: statusColor),
-                      const SizedBox(width: 6)
-                    ],
-                  ),
-                  Text(!isRunning
-                      ? '未启动'
-                      : isLoggedIn
-                          ? '服务已连接'
-                          : '连接中'),
-                  if (isRunning && runtime.error != null)
-                    Text(runtime.error!,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
-                  if (isRunning && runtime.natType == '2')
-                    const Text('对称型 NAT，连接可能较慢'),
-                ],
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.copy),
-              tooltip: '复制 UID',
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: uid));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制 UID')),
-                  );
-                }
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PathBanner extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    if (PlatformSupport.isWeb) {
-      return const Card(
-          child: Padding(
-        padding: EdgeInsets.all(12),
-        child: Text('配置保存在此浏览器中'),
-      ));
-    }
-    return FutureBuilder(
-      future: PlatformPaths.configFile(),
-      builder: (context, snap) {
-        final path = snap.data?.path ?? '...';
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                const Icon(Icons.folder_open),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'config.json：$path',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
 }
 
 enum _TunnelStatus { disabled, starting, connected }
@@ -631,255 +672,396 @@ class _TunnelTile extends StatelessWidget {
       }
     }
 
-    if (PlatformSupport.isAndroid) {
-      void act(_TunnelAction action) => onAction(action, Offset.zero);
-      final error = Theme.of(context).colorScheme.error;
-      return Card(
+    void act(_TunnelAction action) => onAction(action, Offset.zero);
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final error = scheme.error;
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final statusText = problem != null
+        ? problem!
+        : status == _TunnelStatus.connected
+            ? '已连接'
+            : status == _TunnelStatus.starting
+                ? '连接中'
+                : tunnel.enabled == 1
+                    ? '未启动'
+                    : '未启用';
+    final dotColor = problem == null ? _statusColor(context, status) : error;
+
+    final protoColor = tunnel.protocol.toLowerCase() == 'udp'
+        ? const Color(0xFF9C6ADE)
+        : const Color(0xFF4BA3FF);
+
+    final protocolPill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: protoColor.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        tunnel.protocol.toUpperCase(),
+        style: TextStyle(
+          color: protoColor,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+        ),
+      ),
+    );
+
+    final mcPill = mcStatus?.playersBadge == null
+        ? null
+        : Tooltip(
+            message:
+                'Minecraft ${mcStatus!.versionName} · 在线 ${mcStatus!.playersBadge} · 延迟 ${mcStatus!.latencyMs} ms',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.green.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                mcStatus!.playersBadge!,
+                style: const TextStyle(
+                  color: Colors.green,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          );
+
+    final modePill = (connectMode == 'direct' || connectMode == 'relay')
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: (connectMode == 'direct' ? Colors.green : Colors.orange)
+                  .withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              connectMode == 'direct' ? '直连' : '中继',
+              style: TextStyle(
+                color: connectMode == 'direct' ? Colors.green : Colors.orange,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          )
+        : null;
+
+    final loopbackPill = InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => act(_TunnelAction.copyIp),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: dark
+              ? Colors.black.withValues(alpha: 0.28)
+              : Colors.black.withValues(alpha: 0.045),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.10)
+                : Colors.black.withValues(alpha: 0.09),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                tunnel.localLoopback,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.copy_outlined,
+              size: 14,
+              color: scheme.onSurface.withValues(alpha: 0.60),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (wide) {
+      return GestureDetector(
+        onTapDown: (d) => lastTapPos = d.globalPosition,
+        onSecondaryTapDown: (d) => showActions(d.globalPosition),
+        child: Card(
           child: Padding(
-              padding: const EdgeInsets.only(right: 10, top: 6, bottom: 6),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      ReorderableDragStartListener(
-                          index: index,
-                          enabled: !running,
-                          child: const SizedBox.square(
-                              dimension: 44,
-                              child: Icon(Icons.drag_indicator,
-                                  semanticLabel: '拖动排序'))),
-                      StatusDot(
-                          color: problem == null
-                              ? _statusColor(context, status)
-                              : error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: Text(
-                              tunnel.appName.isEmpty ? '自定义' : tunnel.appName,
-                              style: Theme.of(context).textTheme.titleMedium)),
-                      Switch(
-                          value: tunnel.enabled == 1,
-                          onChanged: running ? null : onToggle),
-                    ]),
-                    Padding(
-                        padding: const EdgeInsets.only(left: 16),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                      '${tunnel.protocol.toUpperCase()}  ·  ${tunnel.peerNode}:${tunnel.dstPort}'),
-                                  if (mcStatus?.playersBadge != null)
-                                    Tooltip(
-                                      message:
-                                          'Minecraft ${mcStatus!.versionName} · 在线 ${mcStatus!.playersBadge} · 延迟 ${mcStatus!.latencyMs} ms',
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 1),
-                                        decoration: BoxDecoration(
-                                          color: Colors.green
-                                              .withValues(alpha: 0.16),
-                                          borderRadius:
-                                              BorderRadius.circular(5),
-                                        ),
-                                        child: Text(
-                                          mcStatus!.playersBadge!,
-                                          style: const TextStyle(
-                                            color: Colors.green,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (connectMode == 'direct' ||
-                                      connectMode == 'relay')
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 1),
-                                      decoration: BoxDecoration(
-                                        color: (connectMode == 'direct'
-                                                ? Colors.green
-                                                : Colors.orange)
-                                            .withValues(alpha: 0.16),
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        connectMode == 'direct' ? '直连' : '中继',
-                                        style: TextStyle(
-                                          color: connectMode == 'direct'
-                                              ? Colors.green
-                                              : Colors.orange,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                ],
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+            child: Row(
+              children: [
+                ReorderableDragStartListener(
+                  index: index,
+                  enabled: !running,
+                  child: SizedBox(
+                    width: 28,
+                    height: 36,
+                    child: Icon(
+                      Icons.drag_indicator,
+                      size: 18,
+                      color: scheme.onSurface.withValues(alpha: 0.42),
+                      semanticLabel: '拖动排序',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                // Name + Peer UID
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tunnel.appName.isEmpty ? '自定义 隧道' : tunnel.appName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'UID · ${tunnel.peerNode}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontFamily: 'monospace',
+                          color: scheme.onSurface.withValues(alpha: 0.56),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Protocol + MC players + Port mapping
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          protocolPill,
+                          if (mcPill != null) mcPill,
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${tunnel.dstPort} → ${tunnel.srcPort}',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Local Connect Address
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '本地连接地址',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurface.withValues(alpha: 0.54),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      loopbackPill,
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Status + Direct/Relay
+                SizedBox(
+                  width: 96,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          StatusDot(color: dotColor),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              statusText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: problem != null
+                                    ? error
+                                    : scheme.onSurface.withValues(alpha: 0.78),
                               ),
-                              if (problem != null)
-                                Text(problem!, style: TextStyle(color: error))
-                              else
-                                Text(
-                                    status == _TunnelStatus.connected
-                                        ? '正在监听'
-                                        : status == _TunnelStatus.starting
-                                            ? '连接中'
-                                            : tunnel.enabled == 1
-                                                ? '未启动'
-                                                : '未启用',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall),
-                              const Divider(),
-                              const Text('本地连接地址'),
-                              Wrap(
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    TextButton.icon(
-                                        onPressed: () =>
-                                            act(_TunnelAction.copyIp),
-                                        icon: const Icon(Icons.copy_outlined,
-                                            size: 16),
-                                        label: Text(tunnel.localLoopback,
-                                            style: const TextStyle(
-                                                fontFamily: 'monospace'))),
-                                    IconButton(
-                                        tooltip: '编辑隧道',
-                                        onPressed: running
-                                            ? null
-                                            : () => act(_TunnelAction.edit),
-                                        icon: const Icon(Icons.edit_outlined)),
-                                    IconButton(
-                                        tooltip: '删除隧道',
-                                        onPressed: running
-                                            ? null
-                                            : () => act(_TunnelAction.delete),
-                                        icon: const Icon(Icons.delete_outline)),
-                                  ])
-                            ]))
-                  ])));
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (modePill != null) ...[
+                        const SizedBox(height: 4),
+                        modePill,
+                      ],
+                    ],
+                  ),
+                ),
+                // Switch + Edit + Delete
+                Switch(
+                  value: tunnel.enabled == 1,
+                  onChanged: running ? null : onToggle,
+                ),
+                IconButton(
+                  tooltip: '编辑隧道',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: running ? null : () => act(_TunnelAction.edit),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+                IconButton(
+                  tooltip: '删除隧道',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: running ? null : () => act(_TunnelAction.delete),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
+
+    // Compact / Mobile Card
     return GestureDetector(
       onTapDown: (d) => lastTapPos = d.globalPosition,
       onLongPress: () => showActions(lastTapPos),
       onSecondaryTapDown: (d) => showActions(d.globalPosition),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(4, 8, 10, 10),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: StatusDot(color: _statusColor(context, status)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tunnel.appName.isEmpty ? '(未命名隧道)' : tunnel.appName,
-                      style: Theme.of(context).textTheme.titleMedium,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${tunnel.protocol.toUpperCase()}  ${tunnel.peerNode}:${tunnel.dstPort}  →  ${tunnel.localLoopback}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(status == _TunnelStatus.disabled
-                        ? '未启动'
-                        : status == _TunnelStatus.connected
-                            ? '已连接'
-                            : '连接中'),
-                    if (problem != null)
-                      Text(problem!,
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
+              Row(
                 children: [
+                  ReorderableDragStartListener(
+                    index: index,
+                    enabled: !running,
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Icon(
+                        Icons.drag_indicator,
+                        size: 18,
+                        color: scheme.onSurface.withValues(alpha: 0.45),
+                        semanticLabel: '拖动排序',
+                      ),
+                    ),
+                  ),
+                  StatusDot(color: dotColor),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tunnel.appName.isEmpty ? '自定义 隧道' : tunnel.appName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          'UID · ${tunnel.peerNode}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontFamily: 'monospace',
+                            color: scheme.onSurface.withValues(alpha: 0.56),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   Switch(
                     value: tunnel.enabled == 1,
                     onChanged: running ? null : onToggle,
                   ),
-                  if (PlatformPaths.isDesktop || PlatformSupport.isMobile)
-                    IconButton(
-                      tooltip: '隧道操作',
-                      onPressed: () {
-                        final box = context.findRenderObject() as RenderBox;
-                        showActions(
-                            box.localToGlobal(box.size.center(Offset.zero)));
-                      },
-                      icon: const Icon(Icons.more_vert),
-                    ),
                 ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 14, top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        protocolPill,
+                        Text(
+                          '${tunnel.dstPort} → ${tunnel.srcPort}',
+                          style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 12),
+                        ),
+                        if (mcPill != null) mcPill,
+                        if (modePill != null) modePill,
+                        Text(
+                          '· $statusText',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: problem != null
+                                ? error
+                                : scheme.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: loopbackPill),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: '编辑隧道',
+                          visualDensity: VisualDensity.compact,
+                          onPressed:
+                              running ? null : () => act(_TunnelAction.edit),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: '删除隧道',
+                          visualDensity: VisualDensity.compact,
+                          onPressed:
+                              running ? null : () => act(_TunnelAction.delete),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-class _FabRow extends StatelessWidget {
-  const _FabRow({
-    required this.onAdd,
-    required this.onQuickAdd,
-    required this.onStart,
-    required this.isRunning,
-  });
-
-  final VoidCallback onAdd;
-  final VoidCallback onQuickAdd;
-  final VoidCallback onStart;
-  final bool isRunning;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FloatingActionButton(
-          heroTag: 'quickAdd',
-          onPressed: onQuickAdd,
-          tooltip: '快速添加（连接码）',
-          child: const Icon(Icons.qr_code_scanner),
-        ),
-        const SizedBox(width: 12),
-        FloatingActionButton(
-          heroTag: 'add',
-          onPressed: onAdd,
-          tooltip: '手动添加',
-          child: const Icon(Icons.add),
-        ),
-        const SizedBox(width: 12),
-        FloatingActionButton(
-          heroTag: 'start',
-          onPressed: PlatformSupport.canRunCore &&
-                  !context.watch<AppController>().coreRunner.busy
-              ? onStart
-              : null,
-          tooltip: !PlatformSupport.canRunCore
-              ? '当前平台支持配置编辑，核心请在桌面、Android 或鸿蒙运行'
-              : isRunning
-                  ? '停止'
-                  : '启动',
-          child: Icon(isRunning ? Icons.pause : Icons.play_arrow),
-        ),
-      ],
     );
   }
 }

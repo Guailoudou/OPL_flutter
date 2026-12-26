@@ -270,20 +270,8 @@ class _AppRootState extends State<AppRoot> with WindowListener {
       title: 'OPL联机工具',
       navigatorKey: rootNavigatorKey,
       themeMode: controller.themeMode,
-      theme: PlatformSupport.isAndroid
-          ? oplTheme(controller.settings, Brightness.light)
-          : ThemeData(
-              useMaterial3: true,
-              colorSchemeSeed: Colors.deepPurple,
-              brightness: Brightness.light,
-            ),
-      darkTheme: PlatformSupport.isAndroid
-          ? oplTheme(controller.settings, Brightness.dark)
-          : ThemeData(
-              useMaterial3: true,
-              colorSchemeSeed: Colors.deepPurple,
-              brightness: Brightness.dark,
-            ),
+      theme: oplTheme(controller.settings, Brightness.light),
+      darkTheme: oplTheme(controller.settings, Brightness.dark),
       home: HomeShell(
         bootError: controller.bootError,
         booting: controller.booting,

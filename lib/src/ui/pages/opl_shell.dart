@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../core/connection_code.dart';
+
 import '../../core/android_core_service.dart';
+import '../../core/connection_code.dart';
 import '../../services/external_link_service.dart';
 import '../../services/update_service.dart';
 import '../../state/app_controller.dart';
@@ -40,139 +41,313 @@ class OplShell extends StatefulWidget {
 
 class _OplShellState extends State<OplShell> {
   int index = 0;
+
   static const tabs = [
     ('隧道', Icons.link, TunnelsPage()),
     ('EasyTier', Icons.public, EasyTierPage()),
     ('OpenP2P', Icons.hub_outlined, VirtualNetwork()),
     ('日志', Icons.terminal, LogsPage()),
-    ('公告', Icons.notifications_none, NoticesPage()),
+    ('公告', Icons.campaign_outlined, NoticesPage()),
     ('设置', Icons.settings_outlined, OplSettings()),
     ('关于', Icons.info_outline, OplSettings(about: true)),
   ];
+
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final style = controller.settings;
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final background = style.wallpaper.isNotEmpty;
-    final wide = MediaQuery.sizeOf(context).width >= 730;
-    final accent = Color(style.accent);
-    Widget navigation(bool drawer) =>
-        ListView(padding: const EdgeInsets.all(6), children: [
-          const Padding(
-              padding: EdgeInsets.fromLTRB(12, 14, 4, 18),
-              child: Text('OPL 联机工具',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
-          for (final (i, tab) in tabs.indexed)
-            ListTile(
-                selected: i == index,
-                selectedColor: scheme.onSurface,
-                selectedTileColor: scheme.onSurface.withValues(alpha: .07),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6)),
-                leading: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Container(
-                      width: 4,
-                      height: 20,
-                      decoration: BoxDecoration(
-                          color: i == index ? accent : Colors.transparent,
-                          borderRadius: BorderRadius.circular(4))),
-                  const SizedBox(width: 10),
-                  Icon(tab.$2, size: 21)
-                ]),
-                contentPadding: const EdgeInsets.only(left: 2),
-                title: Text(tab.$1),
-                onTap: () {
-                  if (drawer) Navigator.pop(context);
-                  setState(() => index = i);
-                }),
-          const Divider(),
-          ListTile(
-              leading: const Icon(Icons.lightbulb_outline),
-              title: const Text('获取帮助'),
-              onTap: () => openLink(
-                  context, 'https://blog.gldhn.top/2024/07/12/oplwin_help/')),
-        ]);
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final accent = Color(style.accent).withAlpha(255);
+    final borderColor = dark
+        ? Colors.white.withValues(alpha: background ? 0.12 : 0.08)
+        : Colors.black.withValues(alpha: background ? 0.10 : 0.07);
+
+    Widget buildSidebarContent(bool drawer) {
+      return Column(
+        children: [
+          // Brand Header (matching WPF top-left OPL icon + title + subtitle)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 16, 12, 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: accent.withValues(alpha: 0.30)),
+                  ),
+                  child: Icon(Icons.hub_rounded, color: accent, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'OPL 联机工具',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'OpenP2P Launcher',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurface.withValues(alpha: 0.56),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Nav Items
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              children: [
+                for (final (i, tab) in tabs.indexed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Material(
+                      color: i == index
+                          ? scheme.onSurface.withValues(alpha: dark ? 0.09 : 0.06)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () {
+                          if (drawer) Navigator.pop(context);
+                          setState(() => index = i);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 9),
+                          child: Row(
+                            children: [
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                width: 3,
+                                height: i == index ? 16 : 0,
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Icon(
+                                tab.$2,
+                                size: 19,
+                                color: i == index
+                                    ? scheme.onSurface
+                                    : scheme.onSurface.withValues(alpha: 0.72),
+                              ),
+                              const SizedBox(width: 11),
+                              Text(
+                                tab.$1,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: i == index
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: i == index
+                                      ? scheme.onSurface
+                                      : scheme.onSurface
+                                          .withValues(alpha: 0.80),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Sidebar Footer: 获取帮助 + 状态胶囊 (matching WPF bottom-left)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => openLink(context,
+                      'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lightbulb_outline,
+                            size: 18,
+                            color: scheme.onSurface.withValues(alpha: 0.75)),
+                        const SizedBox(width: 10),
+                        Text(
+                          '获取帮助',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: scheme.onSurface.withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (wide) ...[
+                  const Divider(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: _StatusVersionStrip(),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     final content = Theme(
-        data: Theme.of(context)
-            .copyWith(scaffoldBackgroundColor: Colors.transparent),
-        child: Column(children: [
-          if (index == 0 || index == 1)
-            AppBar(
-                title: Text(index == 0 ? '隧道管理' : 'OpenP2P 虚拟组网'),
-                automaticallyImplyLeading: false),
-          Expanded(child: tabs[index].$3),
-        ]));
+      data: Theme.of(context).copyWith(
+        scaffoldBackgroundColor: Colors.transparent,
+      ),
+      child: tabs[index].$3,
+    );
+
     return Scaffold(
-        drawer: wide ? null : Drawer(child: SafeArea(child: navigation(true))),
-        body: Stack(fit: StackFit.expand, children: [
+      drawer: wide
+          ? null
+          : Drawer(
+              backgroundColor: scheme.surface,
+              child: SafeArea(child: buildSidebarContent(true)),
+            ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
           if (background) OplBackdrop(style),
           SafeArea(
-              child: Padding(
-                  padding: EdgeInsets.all(wide ? 10 : 0),
-                  child: Row(children: [
-                    if (wide)
-                      SizedBox(
-                          width: 200,
-                          child: Card(
-                              color: scheme.surface.withValues(
+            child: Padding(
+              padding: EdgeInsets.all(wide ? 10 : 0),
+              child: Row(
+                children: [
+                  // Floating Left Sidebar (WPF style)
+                  if (wide) ...[
+                    Container(
+                      width: 212,
+                      decoration: BoxDecoration(
+                        color: scheme.surface.withValues(
+                          alpha: background ? style.tabOpacity / 100 : 0.96,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: borderColor, width: 1),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: buildSidebarContent(false),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+
+                  // Main Content + Bottom Action Dock
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: scheme.surface.withValues(
+                          alpha:
+                              background ? style.contentOpacity / 100 : 1.0,
+                        ),
+                        borderRadius:
+                            BorderRadius.circular(wide ? 10 : 0),
+                        border: wide
+                            ? Border.all(color: borderColor, width: 1)
+                            : null,
+                      ),
+                      child: Column(
+                        children: [
+                          if (!wide)
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: scheme.surface.withValues(
                                   alpha:
-                                      background ? style.tabOpacity / 100 : 1),
-                              child: Material(
-                                  type: MaterialType.transparency,
-                                  child: navigation(false)))),
-                    Expanded(
-                        child: ColoredBox(
-                            color: scheme.surface.withValues(
-                                alpha: background
-                                    ? style.contentOpacity / 100
-                                    : 1),
-                            child: Column(children: [
-                              if (!wide)
-                                ColoredBox(
-                                    color: scheme.surface.withValues(
-                                        alpha: background
-                                            ? style.tabOpacity / 100
-                                            : 1),
-                                    child: Row(children: [
-                                      const DrawerButton(),
-                                      Expanded(
-                                          child: Text(
-                                              'OPL 联机工具   /   ${tabs[index].$1}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis)),
-                                      IconButton(
-                                          tooltip: '获取帮助',
-                                          onPressed: () => openLink(context,
-                                              'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
-                                          icon: const Icon(
-                                              Icons.lightbulb_outline))
-                                    ])),
-                              Expanded(
-                                  child: MediaQuery.removePadding(
-                                      context: context,
-                                      removeTop: true,
-                                      removeBottom: true,
-                                      child: content)),
-                              const Divider(height: 1),
-                              const _ServiceBar(),
-                            ])))
-                  ])))
-        ]));
+                                      background ? style.tabOpacity / 100 : 1,
+                                ),
+                                border: Border(
+                                    bottom: BorderSide(color: borderColor)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const DrawerButton(),
+                                  Expanded(
+                                    child: Text(
+                                      'OPL 联机工具  ·  ${tabs[index].$1}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '获取帮助',
+                                    onPressed: () => openLink(context,
+                                        'https://blog.gldhn.top/2024/07/12/oplwin_help/'),
+                                    icon: const Icon(Icons.lightbulb_outline,
+                                        size: 20),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Expanded(
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeTop: true,
+                              removeBottom: true,
+                              child: content,
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          _ServiceBar(showLeftStatus: !wide),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
-class _ServiceBar extends StatelessWidget {
-  const _ServiceBar();
+class _StatusVersionStrip extends StatelessWidget {
+  const _StatusVersionStrip();
+
   @override
   Widget build(BuildContext context) {
     final c = context.watch<AppController>();
-    final cfg = c.config!;
     final runtime = c.coreRunner.status;
     final running = c.coreRunning;
-    final enabled = cfg.apps.where((t) => t.enabled == 1).toList();
     final busy = c.coreRunner.busy;
-    final version = c.updateService.getInstalledVersion(UpdateComponent.app);
+    final version =
+        c.updateService.getInstalledVersion(UpdateComponent.app) ?? '0.1.0';
     final state = busy
         ? '处理中'
         : !running
@@ -180,12 +355,73 @@ class _ServiceBar extends StatelessWidget {
             : runtime.online
                 ? '服务已连接'
                 : '正在连接';
+    final dotColor = !running
+        ? const Color(0xff94a3b8)
+        : runtime.online
+            ? const Color(0xff10b981)
+            : const Color(0xfff59e0b);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: scheme.onSurface.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration:
+                    BoxDecoration(color: dotColor, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                state,
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'v$version',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontFamily: 'monospace',
+            color: scheme.onSurface.withValues(alpha: 0.50),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ServiceBar extends StatelessWidget {
+  const _ServiceBar({required this.showLeftStatus});
+  final bool showLeftStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<AppController>();
+    final cfg = c.config;
+    if (cfg == null) return const SizedBox.shrink();
+    final runtime = c.coreRunner.status;
+    final running = c.coreRunning;
+    final enabled = cfg.apps.where((t) => t.enabled == 1).toList();
+    final busy = c.coreRunner.busy;
     final error = running
         ? runtime.error ??
             (c.settings.ispWarning && runtime.natType == '2'
                 ? '对称型 NAT，连接可能较慢'
                 : null)
         : null;
+
     Future<void> perform(Future<void> Function() action) async {
       try {
         await action();
@@ -222,64 +458,90 @@ class _ServiceBar extends StatelessWidget {
                 apps: [for (final t in cfg.apps) t.copyWith(enabled: 0)])))
       ),
     ];
+
+    final width = MediaQuery.sizeOf(context).width;
     return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (error != null)
-            Text(error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          Row(children: [
-            Icon(Icons.circle,
-                size: 10,
-                color: !running
-                    ? const Color(0xff94a3b8)
-                    : runtime.online
-                        ? Colors.green
-                        : Colors.orange),
-            const SizedBox(width: 6),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(state, style: const TextStyle(fontSize: 13)),
-                  if (version != null)
-                    Text('v$version',
-                        style: Theme.of(context).textTheme.bodySmall)
-                ])),
-            if (MediaQuery.sizeOf(context).width >= 1000 &&
-                MediaQuery.textScalerOf(context).scale(14) <= 16)
-              for (final item in actions)
-                Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: OutlinedButton.icon(
-                        onPressed: item.$3,
-                        icon: Icon(item.$2, size: 16),
-                        label: Text(item.$1)))
-            else if (MediaQuery.sizeOf(context).width >= 430)
-              for (final item in actions)
-                IconButton(
-                    tooltip: item.$1,
-                    onPressed: item.$3,
-                    icon: Icon(item.$2, size: 20))
-            else
-              PopupMenuButton<int>(
-                  tooltip: '隧道操作',
-                  onSelected: (i) => actions[i].$3?.call(),
-                  itemBuilder: (_) => [
-                        for (final (i, item) in actions.indexed)
-                          PopupMenuItem(
-                              value: i,
-                              enabled: item.$3 != null,
-                              child: Text(item.$1))
-                      ]),
-            FilledButton.icon(
-                onPressed: busy
-                    ? null
-                    : () => perform(running ? c.stopCore : c.startCore),
-                icon: Icon(running ? Icons.stop : Icons.play_arrow),
-                label: Text(running ? '停止' : '启动')),
-          ])
-        ]));
+      padding: EdgeInsets.symmetric(
+        horizontal: width >= 760 ? 20 : 10,
+        vertical: 10,
+      ),
+      child: Row(
+        children: [
+          if (showLeftStatus) ...[
+            const _StatusVersionStrip(),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: error != null
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                            color: Colors.red.withValues(alpha: 0.35)),
+                      ),
+                      child: Text(
+                        error,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12, color: Color(0xfff87171)),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (width >= 900)
+            for (final item in actions)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: OutlinedButton.icon(
+                  onPressed: item.$3,
+                  icon: Icon(item.$2, size: 15),
+                  label: Text(item.$1),
+                ),
+              )
+          else if (width >= 430)
+            for (final item in actions)
+              IconButton(
+                tooltip: item.$1,
+                onPressed: item.$3,
+                icon: Icon(item.$2, size: 20),
+              )
+          else
+            PopupMenuButton<int>(
+              tooltip: '隧道操作',
+              onSelected: (i) => actions[i].$3?.call(),
+              itemBuilder: (_) => [
+                for (final (i, item) in actions.indexed)
+                  PopupMenuItem(
+                    value: i,
+                    enabled: item.$3 != null,
+                    child: Text(item.$1),
+                  )
+              ],
+            ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 96,
+            height: 36,
+            child: FilledButton(
+              onPressed: busy
+                  ? null
+                  : () => perform(running ? c.stopCore : c.startCore),
+              child: Text(
+                running ? '关闭' : '启动',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -319,30 +581,37 @@ class _InviteState extends State<_Invite> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-          scrollable: true,
-          title: const Text('生成联机码'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
+        scrollable: true,
+        title: const Text('生成联机码'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             Text(hint),
             const SizedBox(height: 14),
             TextField(
-                controller: port,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '游戏端口（TCP）'))
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('取消')),
-            FilledButton(
-                onPressed: () {
-                  final value = ConnectionCode.port(port.text);
-                  if (value == null) {
-                    setState(() => hint = '端口应为 1–65535');
-                    return;
-                  }
-                  copyText(context, '${widget.uid}:$value', '联机码');
-                  Navigator.pop(context);
-                },
-                child: const Text('生成并复制'))
-          ]);
+              controller: port,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '游戏端口（TCP）'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = ConnectionCode.port(port.text);
+              if (value == null) {
+                setState(() => hint = '端口应为 1–65535');
+                return;
+              }
+              copyText(context, '${widget.uid}:$value', '联机码');
+              Navigator.pop(context);
+            },
+            child: const Text('生成并复制'),
+          ),
+        ],
+      );
 }
